@@ -1,0 +1,41 @@
+name: Refresh Error Lookup & Validate Rules
+
+on:
+  schedule:
+    - cron: '31 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Validate split-tunnel rules and refresh error catalog
+        run: node scripts/refresh.mjs
+
+      - name: Run self-checks
+        run: |
+          node --test scripts/refresh.test.mjs
+          bash -n hooks/claude-ip-guard.sh
+
+      - name: Commit and push if updated
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet README.md data/error-codes.json 2>/dev/null; then
+            echo "No changes to commit."
+            exit 0
+          fi
+          git add README.md data/error-codes.json
+          git commit -m "chore(errors): sync Ping4U error lookup table"
+          git push

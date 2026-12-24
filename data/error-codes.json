@@ -1,0 +1,2827 @@
+{
+  "version": "2026-12-24",
+  "updated_at": "2026-12-24",
+  "categories": [
+    {
+      "id": "quota",
+      "label": "额度、限流与降智",
+      "desc": "Subscription Sharing、5 小时/周限额、API 余额不足、算力拥挤与风控降级。"
+    },
+    {
+      "id": "relay_cli",
+      "label": "CLI、OAuth 与中转站",
+      "desc": "Claude Code / Codex / Antigravity 客户端鉴权、中转网关 403、反代红线与上游超时。"
+    },
+    {
+      "id": "ban_appeal",
+      "label": "封号、停用与申诉",
+      "desc": "账号永久停用、24h 临时停权、单产品禁用、KYC 核验与终审后止损。"
+    },
+    {
+      "id": "network_region",
+      "label": "网络、地区与定位",
+      "desc": "地区不支持、Cloudflare 拦截、DNS 泄露与客户端默认定位暴露。"
+    },
+    {
+      "id": "auth_login",
+      "label": "登录、验证与 2FA",
+      "desc": "反向短信短号、扫码死循环、手机号封禁、短信 2FA 锁死与客户端白屏。"
+    },
+    {
+      "id": "payment_billing",
+      "label": "支付、内购与家庭组",
+      "desc": "拒付、扣款不到账、Apple ID 72h 审核、跨区权益不同步与家庭组国家冲突。"
+    }
+  ],
+  "products": [
+    {
+      "slug": "chatgpt",
+      "name": "ChatGPT"
+    },
+    {
+      "slug": "codex",
+      "name": "Codex"
+    },
+    {
+      "slug": "claude",
+      "name": "Claude"
+    },
+    {
+      "slug": "claude-code",
+      "name": "Claude Code"
+    },
+    {
+      "slug": "gemini",
+      "name": "Gemini"
+    },
+    {
+      "slug": "antigravity",
+      "name": "Antigravity"
+    },
+    {
+      "slug": "relay",
+      "name": "API 中转站"
+    }
+  ],
+  "http_matrix": [
+    {
+      "status": "400",
+      "official": "Bad Request / 参数或上下文格式非法",
+      "real_cause": "常见于长会话超出上下文上限（context_length_exceeded）、新版客户端新增参数不被旧中转站兼容，或 Codex 降智探针命中不支持的 reasoning 参数。",
+      "is_ban": "非封号",
+      "action": "先新开短会话或指定模型重试；若走中转站核对协议映射。"
+    },
+    {
+      "status": "401",
+      "official": "Unauthorized / 凭证无效",
+      "real_cause": "API Key 拼错、残留旧环境变量（如 ANTHROPIC_API_KEY 覆盖订阅登录）、OAuth refresh_token 已被刷新失效，或中转站令牌已吊销。",
+      "is_ban": "非封号",
+      "action": "脱敏检查 env 环境变量，清冲突变量后重新登录或更换有效 Key。"
+    },
+    {
+      "status": "402",
+      "official": "Payment Required / 余额或令牌配额不足",
+      "real_cause": "中转站账户总余额尚余，但单枚 API Token 限额用尽、分组倍率扣费门槛不足，或上游账户余额归零；在支付场景也对应 Stripe 拒付或 3DS 验证失败。",
+      "is_ban": "非封号",
+      "action": "先查中转站「令牌管理」单 Key 额度与分组余额，再查总余额；支付场景停手换通道。"
+    },
+    {
+      "status": "403",
+      "official": "Forbidden / 拒绝访问",
+      "real_cause": "最容易误判的状态码：可能是中转站拦截新版客户端 UA（Client not allowed）、Cloudflare WAF 嫌机场 IP 脏（Error 1010）、出口地区不支持（unsupported_country），或订阅接第三方反代触发 TOS_VIOLATION。",
+      "is_ban": "分场景（中转/WAF 非封号，反代 TOS 为高危）",
+      "action": "先看响应体是 JSON 还是 Cloudflare HTML，再用 /ip 查真实分流出口。"
+    },
+    {
+      "status": "429",
+      "official": "Too Many Requests / 超出限额",
+      "real_cause": "按来源分 3 类：① Subscription Sharing / 订阅共享滚动窗口耗尽；② API 预付余额归零（insufficient_quota / credit balance is too low）；③ 并发 RPM/TPM 或 Gemini 免费池限流（RESOURCE_EXHAUSTED）。",
+      "is_ban": "非封号",
+      "action": "核对 Settings → Usage 与 API 余额，急用切独立 API Key 或透明中转。"
+    },
+    {
+      "status": "500 / 502 / 503 / 504",
+      "official": "Server / Gateway Error",
+      "real_cause": "直连时多为官方短时波动；走第三方中转站时大多是上游渠道断流、反代池过载或代理链路长连接超时。",
+      "is_ban": "非封号",
+      "action": "先看官方状态页，中转站连续报 502/504 建议切分组或换透明渠道。"
+    },
+    {
+      "status": "529",
+      "official": "Anthropic API Overloaded",
+      "real_cause": "Anthropic 推理集群瞬时过载（尤其在北美工作时段或新模型刚发布时），客户端自动退避重试即可恢复。",
+      "is_ban": "非封号",
+      "action": "等待 1–3 分钟重试，或临时切次级模型 / 备用渠道，勿狂点重登。"
+    }
+  ],
+  "errors": [
+    {
+      "id": "chatgpt-subscription-sharing-usage-limit",
+      "code": "Subscription Sharing usage limit",
+      "raw_messages": [
+        "The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead."
+      ],
+      "aliases": [
+        "subscription sharing usage limit",
+        "the chatgpt user has reached their subscription sharing usage limit",
+        "ask the user to try again after their usage limit resets or use an api key instead",
+        "subscription sharing",
+        "use an api key instead",
+        "chatgpt 共享订阅限额",
+        "codex 共享额度上限"
+      ],
+      "http_status": "429",
+      "category": "quota",
+      "products": [
+        "chatgpt",
+        "codex"
+      ],
+      "product_label": "ChatGPT / Codex",
+      "severity": "quota",
+      "ban_status": "非封号 · 共享额度耗尽",
+      "featured": true,
+      "short_desc": "通过 ChatGPT 订阅 OAuth 接入第三方工具/CLI 的共享额度池耗尽，等重置或切 API Key",
+      "verdict": "不是封号，也不会扣你个人余额。这是通过「用 ChatGPT 账号登录（Subscription Sharing）」把 Plus / Pro / Business 订阅额度授权给外部工具、CLI 或 Agent 框架后，当前 5 小时或每周共享滚动窗口用光时 OpenAI 返回的提示。",
+      "root_causes": [
+        "重度 Agent/编程任务在外部工具里连续多轮执行，吃满了 ChatGPT 订阅共享池（Plus / Pro / Business 滚动窗口）",
+        "长会话静置放凉后 Prompt Cache 失效，续发短消息触发全量重读上下文，几轮就烧空窗口",
+        "工具后台自动重试循环，或多端/异常活跃会话同时消耗同一订阅池"
+      ],
+      "quick_fixes": [
+        "打开 ChatGPT「Settings → Usage」查看当前 5 小时/周限额重置倒计时，不急用直接等窗口恢复",
+        "急需继续干活时，在当前工具里改用独立 OpenAI API Key 或透明中转 API（走独立按量计费，不占用 ChatGPT 订阅池）",
+        "若几乎没发几条就撞限，立刻核查「活跃会话」清退陌生设备，并新开短会话避免缓存失效重复烧额度"
+      ],
+      "dont_do": "不要把这条当成封号去重复申诉或频繁注销重登；也不要在放凉的同一会话里混切来路不明的反代号池续跑。",
+      "chapter": "06",
+      "wiki_href": "/article/wiki-06-quota-downgrade#sec-1",
+      "article_href": "/article/error-chatgpt-subscription-sharing-usage-limit",
+      "tool_cta": {
+        "label": "对比 Codex / OpenAI API 中转站",
+        "href": "/api-transit/codex"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "403-tos-violation-antigravity",
+      "code": "403 TOS_VIOLATION",
+      "raw_messages": [
+        "403 TOS_VIOLATION",
+        "PERMISSION_DENIED: TOS_VIOLATION"
+      ],
+      "aliases": [
+        "tos_violation",
+        "403 tos_violation",
+        "antigravity 403",
+        "gemini cli 反代封号",
+        "magpie 403"
+      ],
+      "http_status": "403",
+      "category": "relay_cli",
+      "products": [
+        "antigravity",
+        "gemini"
+      ],
+      "product_label": "Antigravity / Gemini CLI",
+      "severity": "ban",
+      "ban_status": "高危 · 单产品/服务违规停用",
+      "featured": true,
+      "short_desc": "使用第三方反代、Magpie 或非官方桥接调用触发服务停用",
+      "verdict": "属于高危条款违规拦截，多由用 Google AI 订阅凭证接入第三方反代工具（如 Magpie、桥接代理池）或非官方客户端调用触发；多数情况下先停用 Antigravity 单产品权限，未必封禁 Google 主号。",
+      "root_causes": [
+        "拿个人 Google AI Pro / Ultra 订阅 OAuth 凭证去跑第三方反代、号池转发或非官方桥接脚本",
+        "同一账号多端异常高并发调用，或代理出口与子进程分流不一致触发异常行为检测"
+      ],
+      "quick_fixes": [
+        "立即停止所有第三方反代与桥接插件，仅保留官方 Antigravity / Gemini CLI 入口",
+        "先登录 Gmail / Google 主账号确认是否仅为单产品停用，再按申诉指南提交 Antigravity 专用申诉表",
+        "切换固定干净支持区出口并用 /ip 核对子进程走代理（开 TUN），避免复发"
+      ],
+      "dont_do": "切勿继续换节点重试反代脚本，或拿同一设备立刻批量起新号接同一桥接工具。",
+      "chapter": "07",
+      "wiki_href": "/article/wiki-07-tools-cli-proxy#sec-1",
+      "article_href": "/article/error-403-tos-violation-antigravity",
+      "tool_cta": {
+        "label": "测本机 IP 与分流出口",
+        "href": "/ip"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "claude-code-relay-403-client-not-allowed",
+      "code": "403 Client not allowed",
+      "raw_messages": [
+        "403 Client not allowed",
+        "Unsupported client version",
+        "Only Claude Code allowed"
+      ],
+      "aliases": [
+        "client not allowed",
+        "403 client not allowed",
+        "unsupported client",
+        "only claude code allowed",
+        "claude code 升级 403",
+        "中转站 403"
+      ],
+      "http_status": "403",
+      "category": "relay_cli",
+      "products": [
+        "claude-code",
+        "claude",
+        "relay"
+      ],
+      "product_label": "Claude Code / 中转站",
+      "severity": "safe",
+      "ban_status": "非封号 · 中转网关请求头拦截",
+      "featured": true,
+      "short_desc": "客户端升级后中转网关校验请求头或 UA 拦截，非个人号封禁，附四维模型验真",
+      "verdict": "绝大多数情况不是你的官方账号被封，也不是中转余额失效。而是第三方 API 中转站在网关层写死了 User-Agent 或 anthropic-beta 白名单，Claude Code 升级后新版请求头被旧网关规则误拦。",
+      "root_causes": [
+        "中转站网关严格校验 Claude Code 版本号/UA/请求头，尚未适配刚发布的新版本",
+        "本地环境变量同时残留 ANTHROPIC_API_KEY 与 ANTHROPIC_AUTH_TOKEN，或 BASE_URL 多拼了一层 /v1",
+        "新版默认模型 ID 切换，但中转站旧分组未配置该模型权限"
+      ],
+      "quick_fixes": [
+        "运行 claude --version 与脱敏 env 检查 ANTHROPIC_* 变量及 ~/.claude/settings.json 是否冲突",
+        "用 curl 发一条最小 /v1/messages 请求，对照确认是中转网关白名单拦截还是模型分组未开",
+        "临时用官方包管理器回退上一稳定版等中转适配，或直接切支持标准协议、高缓存命中的透明中转"
+      ],
+      "dont_do": "严禁从陌生群文件下载「魔改免校验版 Claude Code」或不明本地转发脚本，极易窃取 .env 与私钥。",
+      "chapter": "07",
+      "wiki_href": "/article/wiki-07-tools-cli-proxy#sec-3",
+      "article_href": "/article/error-claude-code-relay-403-client-not-allowed",
+      "tool_cta": {
+        "label": "看 Claude Code 中转站测速榜",
+        "href": "/api-transit/claude-code"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "chatgpt-account-deactivated",
+      "code": "account_deactivated / 账户已停用",
+      "raw_messages": [
+        "account_deactivated",
+        "You do not have an account because it has been deleted or deactivated."
+      ],
+      "aliases": [
+        "account_deactivated",
+        "account deactivated",
+        "deleted or deactivated",
+        "你没有账户",
+        "账户已被删除或停用",
+        "chatgpt 封号申诉"
+      ],
+      "http_status": "403",
+      "category": "ban_appeal",
+      "products": [
+        "chatgpt",
+        "codex"
+      ],
+      "product_label": "ChatGPT / Codex",
+      "severity": "ban",
+      "ban_status": "高危 · 需区分永久停用与 24h 临时停权",
+      "featured": true,
+      "short_desc": "区分临时环境异常、24h 临时停权与正式停用，正式停用走 OpenAI 帮助中心申诉表",
+      "verdict": "先别急着群发申诉模板。必须先用无痕浏览器 + 干净支持区节点复核（排除 App 假封号），再看注册邮箱区分是永久停用、2026 年 12 月新增的 24 小时个人聊天临时停权，还是关联小号延迟清算。",
+      "root_causes": [
+        "黑卡代充、灰产 0 元试用 Team 或批量脚本白号触发源头清算",
+        "关联过灰产小号触发延迟秋后算账（常见于取消自动续费次日）",
+        "OpenAI 批量风控波次误封，或个人聊天多次触发强行终止导致 24h 临时停权"
+      ],
+      "quick_fixes": [
+        "查收注册邮箱（含垃圾箱），确认是永久 deactivated 还是 24 小时临时停权通知",
+        "用 /ip 核对出口后在无痕窗口访问 chatgpt.com 复核，排除客户端缓存假封号",
+        "确认为误封的正式停用时，点邮件内专属申诉按钮或前往 openai.com/form/appeal 按四要素一次性提交"
+      ],
+      "dont_do": "切忌向多个 OpenAI 邮箱群发网传套话模板；也不要在未隔离环境和换干净出口前立刻连开新号。",
+      "chapter": "09",
+      "wiki_href": "/article/wiki-09-suspension-appeal#sec-4",
+      "article_href": "/article/error-chatgpt-account-deactivated-appeal",
+      "tool_cta": {
+        "label": "测本机 ChatGPT 出口纯净度",
+        "href": "/ip"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "openai-429-insufficient-quota",
+      "code": "429 insufficient_quota",
+      "raw_messages": [
+        "You exceeded your current quota, please check your plan and billing details.",
+        "Error code: 429 - {'error': {'type': 'insufficient_quota', 'code': 'insufficient_quota'}}"
+      ],
+      "aliases": [
+        "insufficient_quota",
+        "exceeded your current quota",
+        "check your plan and billing details",
+        "429 insufficient_quota",
+        "openai api 余额不足"
+      ],
+      "http_status": "429",
+      "category": "quota",
+      "products": [
+        "chatgpt",
+        "codex",
+        "relay"
+      ],
+      "product_label": "OpenAI API / Codex",
+      "severity": "quota",
+      "ban_status": "非封号 · API 预付余额或月限额归零",
+      "featured": false,
+      "short_desc": "API 账户预付 Credits 用完、未绑卡或触发组织月预算硬顶，与 ChatGPT Plus 订阅不互通",
+      "verdict": "不是封号，也不是并发限流。OpenAI 的 API 计费与 ChatGPT Plus / Pro 网页订阅完全独立——即使你开了 Plus/Pro，API 后台没充预付 Credits 或触及月支出上限，调 API 一样会直接报 insufficient_quota。",
+      "root_causes": [
+        "以为买了 ChatGPT Plus / Pro 就能直接免费调 OpenAI API，实际 API Credit balance 为 $0",
+        "API 预付余额刚用尽，或 Organization 设置里的 Monthly budget（Hard limit）设得太低",
+        "使用第三方中转站时，该站点上游渠道余额枯竭或你账户额度归零"
+      ],
+      "quick_fixes": [
+        "登录 platform.openai.com → Settings → Billing，确认 Credit balance > 0 且未超过月预算上限",
+        "若只想用 ChatGPT 订阅跑 Codex，请清掉本地 OPENAI_API_KEY 环境变量并改用账号 OAuth 登录",
+        "若需按量调 API 又没有海外卡，可在透明 API 中转站对比充值单价与缓存口径"
+      ],
+      "dont_do": "不要反复换 IP 或重装客户端，余额为 0 或未开通 API 计费时换任何节点都会继续 429。",
+      "chapter": "06",
+      "wiki_href": "/article/wiki-06-quota-downgrade#sec-3",
+      "article_href": "/article/codex-credits-balance",
+      "tool_cta": {
+        "label": "对比 Codex / OpenAI API 中转站",
+        "href": "/api-transit/codex"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "openai-429-rate-limit-exceeded",
+      "code": "429 rate_limit_error / concurrency limit exceeded",
+      "raw_messages": [
+        "Rate limit reached for gpt-5 in organization ... on tokens per min (TPM)",
+        "Error code: 429 - rate_limit_exceeded",
+        "429 rate_limit_error: This request would exceed your organization's rate limit",
+        "concurrency limit exceeded"
+      ],
+      "aliases": [
+        "rate_limit_exceeded",
+        "rate_limit_error",
+        "concurrency limit exceeded",
+        "rate limit reached",
+        "tokens per min",
+        "requests per min",
+        "tpm",
+        "rpm",
+        "429 rate limit",
+        "429 并发超限"
+      ],
+      "http_status": "429",
+      "category": "quota",
+      "products": [
+        "chatgpt",
+        "codex",
+        "claude",
+        "claude-code",
+        "relay"
+      ],
+      "product_label": "OpenAI / Claude / 中转站",
+      "severity": "quota",
+      "ban_status": "非封号 · RPM / TPM / 并发速率上限",
+      "featured": false,
+      "short_desc": "单分钟请求数（RPM）、Token 吞吐（TPM）或并发数触达当前 Tier / 中转分组上限，需降并发或退避重试",
+      "verdict": "不是余额耗尽也不是封号。你在 1 分钟内发出的并发请求数（RPM）、上下文 Token 总量（TPM）或同时活跃流式连接数（Concurrency）超过了当前官方 API Tier 或中转站分组的限速阈值。",
+      "root_causes": [
+        "Coding Agent 同时开启过多 subagents / 并行工具调用，瞬间打满 Tier 1 的 TPM 或并发配额",
+        "单个超长上下文会话每轮重复携带数十万 Token，叠加低缓存命中率触发 TPM 限流",
+        "第三方中转站多人共享低并发渠道池，高峰期集中触发上游 429"
+      ],
+      "quick_fixes": [
+        "降低工具并发度（建议会话并发 ≤ 2、subagents 并发 ≤ 6）并开启指数退避重试",
+        "长任务及时总结交接开新会话，削减单次请求携带的历史 Token 体积并恢复 Prompt Caching 命中",
+        "登录平台核对当前 API Tier 限额；走中转时切换到高并发企业分组或直连官方 Key"
+      ],
+      "dont_do": "不要无间隔死循环重试（会在限流窗口里持续撞墙，甚至把 Codex 账号刷进临时降智）。",
+      "chapter": "06",
+      "wiki_href": "/article/wiki-06-quota-downgrade#sec-1",
+      "article_href": "/article/error-429-rate-limit-concurrency-exceeded",
+      "tool_cta": {
+        "label": "查看 API 中转站并发与测速",
+        "href": "/api-transit"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "anthropic-529-overloaded-error",
+      "code": "529 overloaded_error",
+      "raw_messages": [
+        "Error: 529 {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}",
+        "Anthropic's API is temporarily overloaded"
+      ],
+      "aliases": [
+        "529",
+        "overloaded_error",
+        "temporarily overloaded",
+        "anthropic api overloaded",
+        "claude 529",
+        "claude code 529"
+      ],
+      "http_status": "529",
+      "category": "quota",
+      "products": [
+        "claude",
+        "claude-code",
+        "relay"
+      ],
+      "product_label": "Claude / Claude Code",
+      "severity": "safe",
+      "ban_status": "非封号 · Anthropic 服务端瞬时过载",
+      "featured": false,
+      "short_desc": "Anthropic 官方推理集群瞬时过载，等待 1–3 分钟自动重试或暂切备用模型",
+      "verdict": "完全不是账号问题，也不是你的代理坏了。HTTP 529 是 Anthropic 专属的「服务端过载」状态码，常见于北美高峰时段、新模型刚发版或大面积批量请求涌入时。",
+      "root_causes": [
+        "Anthropic 官方对应模型集群（如 Opus / Sonnet 峰值时段）算力临时吃紧",
+        "中转站把大量用户集中在同一个上游直连池，放大了 529 波动"
+      ],
+      "quick_fixes": [
+        "先查 status.anthropic.com 确认官方是否处于 degraded 状态，等 1–3 分钟让客户端自动重试",
+        "Claude Code 急用时用 /model 临时切到负载更低的同系列模型，或切备用中转分组",
+        "缩短单次超长输出与并发 subagents，降低撞上过载的概率"
+      ],
+      "dont_do": "不要因为 529 去 /logout 重新登录、清空本地认证或频繁换节点（乱换出口反而容易招来风控）。",
+      "chapter": "06",
+      "wiki_href": "/article/wiki-06-quota-downgrade#sec-1",
+      "article_href": "/article/error-claude-529-overloaded",
+      "tool_cta": {
+        "label": "对比 Claude Code 备用中转站",
+        "href": "/api-transit/claude-code"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "anthropic-credit-balance-too-low",
+      "code": "Your credit balance is too low",
+      "raw_messages": [
+        "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."
+      ],
+      "aliases": [
+        "your credit balance is too low",
+        "credit balance is too low",
+        "access the anthropic api",
+        "plans & billing",
+        "claude api 余额不足"
+      ],
+      "http_status": "400",
+      "category": "quota",
+      "products": [
+        "claude",
+        "claude-code"
+      ],
+      "product_label": "Claude / Claude Code",
+      "severity": "quota",
+      "ban_status": "非封号 · 误走 API 计费或 Console 余额不足",
+      "featured": false,
+      "short_desc": "Anthropic Console 预付余额不足，或已买 Pro/Max 却因残留 ANTHROPIC_API_KEY 误走按量计费",
+      "verdict": "不是封号。如果你本身买了 Claude Pro / Max 订阅却在 Claude Code 里看到这句，90% 是终端环境变量里残留了旧的 ANTHROPIC_API_KEY，导致客户端绕开了订阅、去扣空的 Console API 账户。",
+      "root_causes": [
+        "终端或 ~/.claude/settings.json 残留 ANTHROPIC_API_KEY，抢占了 Pro / Max 订阅 OAuth 登录态",
+        "真实走 Anthropic Console API 计费，但预付余额已耗尽或尚未首次充值"
+      ],
+      "quick_fixes": [
+        "想用 Pro / Max 订阅：检查 shell 配置和 ~/.claude/settings.json，彻底清除 ANTHROPIC_API_KEY 与 ANTHROPIC_BASE_URL，再执行 /logout → /login",
+        "想走官方 API 计费：前往 console.anthropic.com → Plans & Billing 补充预付 Credits",
+        "若没有海外卡充 Console，可对比支持高 Prompt Caching 命中率的透明 Claude 中转站"
+      ],
+      "dont_do": "不要以为 Pro/Max 订阅没生效而重复下单扣费，先跑 env | grep -i ANTHROPIC 查清走的是哪套通道。",
+      "chapter": "07",
+      "wiki_href": "/article/wiki-07-tools-cli-proxy#sec-2",
+      "article_href": "/article/claude-code-subscription-login",
+      "tool_cta": {
+        "label": "看 Claude 订阅与中转价格",
+        "href": "/market/brands/claude"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "claude-usage-limit-reached",
+      "code": "Claude usage limit reached (5-hour / Weekly)",
+      "raw_messages": [
+        "Claude usage limit reached. Your limit will reset at ...",
+        "5-hour limit reached",
+        "Weekly limit reached"
+      ],
+      "aliases": [
+        "claude usage limit reached",
+        "5-hour limit reached",
+        "weekly limit reached",
+        "your limit will reset",
+        "claude code 用量上限",
+        "claude max 额度用完"
+      ],
+      "http_status": "429",
+      "category": "quota",
+      "products": [
+        "claude",
+        "claude-code"
+      ],
+      "product_label": "Claude / Claude Code",
+      "severity": "quota",
+      "ban_status": "非封号 · 订阅周期配额耗尽",
+      "featured": false,
+      "short_desc": "Claude Pro / Max 5 小时窗口或每周总配额耗尽，检查缓存失效、切档或备用按量通道",
+      "verdict": "不是封号。Claude Pro / Max 订阅同时受「5 小时滚动窗口」和「每周总配额」两道门槛限制，重度 Claude Code 多文件任务或放凉长会话缓存失效会快速打满窗口。",
+      "root_causes": [
+        "单会话上下文不断膨胀，或会话放凉超过缓存 TTL 后继续发消息导致全量重读上下文",
+        "持续默认使用高消耗模型（如 Opus）处理常规读写任务，加速吃满 5 小时与周限",
+        "Pro 档位承载重度 Coding Agent 工作流，自然触达周期上限"
+      ],
+      "quick_fixes": [
+        "在 Claude Code 执行 /status 核对具体重置时间与周限占用，完成一个子任务就用 /compact 或新开会话",
+        "日常改动优先用 Sonnet，复杂架构推理再切 Opus，避免在放凉的长会话里发短句",
+        "高频撞限可评估升档 Max 5x/20x（先比价），或在撞限时临时切透明 API 中转顶上"
+      ],
+      "dont_do": "不要拿个人订阅账号去接号池反代拼车「省额度」，那是触发 Claude 永久封禁的头号红线。",
+      "chapter": "06",
+      "wiki_href": "/article/wiki-06-quota-downgrade#sec-1",
+      "article_href": "/article/claude-code-usage-limit",
+      "tool_cta": {
+        "label": "对比 Claude Max 与中转成本",
+        "href": "/market/brands/claude"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "401-invalid-api-key-auth-error",
+      "code": "401 invalid_api_key / authentication_error",
+      "raw_messages": [
+        "Incorrect API key provided",
+        "401 authentication_error: invalid x-api-key",
+        "Invalid Authorization header"
+      ],
+      "aliases": [
+        "invalid_api_key",
+        "incorrect api key provided",
+        "authentication_error",
+        "invalid x-api-key",
+        "401 unauthorized",
+        "api key 无效"
+      ],
+      "http_status": "401",
+      "category": "relay_cli",
+      "products": [
+        "chatgpt",
+        "codex",
+        "claude",
+        "claude-code",
+        "relay"
+      ],
+      "product_label": "OpenAI / Claude / 中转站",
+      "severity": "safe",
+      "ban_status": "非封号 · 密钥或鉴权头配置不匹配",
+      "featured": false,
+      "short_desc": "环境变量写错、Key 与 Base URL 不配套，或 Anthropic/OpenAI 鉴权头格式搞混",
+      "verdict": "属于纯配置鉴权失败，与账号封禁无关。最常见的是把中转站 Key 发给了官方域名（忘了配 BASE_URL），或者把官方 Key 发给了旧中转域名，以及壳配置文件里有不可见空格/换行。",
+      "root_causes": [
+        "设置了中转站 API Key 却未同步设置对应的 OPENAI_BASE_URL / ANTHROPIC_BASE_URL（或反之）",
+        "复制 Key 时带入首尾空格、引号，或项目级 .env / ~/.claude/settings.json 覆盖了当前终端变量",
+        "中转站要求的鉴权变量名不一致（如 ANTHROPIC_AUTH_TOKEN vs ANTHROPIC_API_KEY）或 Key 已在后台吊销"
+      ],
+      "quick_fixes": [
+        "在当前报错终端打印脱敏后的环境变量与 BASE_URL，确认 Key 归属域名与实际请求地址一一对应",
+        "检查 ~/.zshrc、~/.bashrc、.env 以及工具专属配置文件，删除重复或过期的旧 Key",
+        "在中转站或官方后台新建一枚测试 Key，用最小 curl 请求先验证 200 再放进工具"
+      ],
+      "dont_do": "排查和发群求助时务必脱敏 Key（不要把完整 sk-... 截图或贴进公开对话）。",
+      "chapter": "07",
+      "wiki_href": "/article/wiki-07-tools-cli-proxy#sec-2",
+      "article_href": "/article/error-relay-401-invalid-api-key-conflict",
+      "tool_cta": {
+        "label": "查看支持标准协议的中转站",
+        "href": "/api-transit"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "context-length-exceeded",
+      "code": "400 context_length_exceeded / prompt is too long / Unterminated string",
+      "raw_messages": [
+        "This model's maximum context length is ... tokens",
+        "prompt is too long: ... tokens > ... maximum",
+        "context_length_exceeded",
+        "Unterminated string in JSON"
+      ],
+      "aliases": [
+        "context_length_exceeded",
+        "maximum context length",
+        "prompt is too long",
+        "input is too long",
+        "unterminated string in json",
+        "上下文超长",
+        "输出截断"
+      ],
+      "http_status": "400",
+      "category": "relay_cli",
+      "products": [
+        "chatgpt",
+        "codex",
+        "claude",
+        "claude-code",
+        "gemini",
+        "relay"
+      ],
+      "product_label": "ChatGPT / Claude Code / Codex / 中转站",
+      "severity": "safe",
+      "ban_status": "非封号 · 单次请求上下文超限或响应截断",
+      "featured": false,
+      "short_desc": "对话历史、工具输出超出模型窗口上限，或中转网关截断长 JSON 响应导致解析失败",
+      "verdict": "不是封号或限流，是本次请求塞入的输入 Token（历史对话 + 工具输出 + MCP 工具定义 + 图片）超过了模型或中转站渠道设定的最大上下文窗口，或单轮工具输出被网关中途截断。",
+      "root_causes": [
+        "CLI 里一次性读取超大构建日志、压缩包或整张锁文件，把单轮工具输出撑爆",
+        "长时间在同一个会话里反复改代码未做压缩，叠加过多已启用的 MCP Server 占掉数万基础 Token",
+        "部分低价中转分组悄悄把上下文窗口截短、设置过小 max_tokens 或响应体截断导致 Unterminated string"
+      ],
+      "quick_fixes": [
+        "在 Claude Code / Codex 中执行 /compact 压缩上下文，或让模型输出交接摘要后直接新开会话",
+        "关闭当前项目用不到的 MCP 插件，限制单次读取文件的行范围（避免整文件倾倒日志）",
+        "若明显远低于官方标称窗口就报超长或 JSON 截断，核实中转站分组实际窗口上限与模型验真"
+      ],
+      "dont_do": "不要在已经超长的对话里继续重复发送「请继续」，每次失败重试仍可能浪费时间或触发中转异常。",
+      "chapter": "06",
+      "wiki_href": "/article/wiki-06-quota-downgrade#sec-1",
+      "article_href": "/article/error-400-context-length-exceeded-truncated",
+      "tool_cta": {
+        "label": "核对中转站模型与缓存实测",
+        "href": "/api-transit"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "403-unsupported-country-region-territory",
+      "code": "403 unsupported_country_region_territory",
+      "raw_messages": [
+        "Country, region, or territory not supported",
+        "unsupported_country_region_territory",
+        "Your access is not available in your region"
+      ],
+      "aliases": [
+        "unsupported_country_region_territory",
+        "country, region, or territory not supported",
+        "region not supported",
+        "地区不支持",
+        "open ai 403 地区"
+      ],
+      "http_status": "403",
+      "category": "network_region",
+      "products": [
+        "chatgpt",
+        "codex",
+        "claude",
+        "claude-code"
+      ],
+      "product_label": "ChatGPT / Claude / CLI",
+      "severity": "safe",
+      "ban_status": "非封号 · 实际请求出口落在受限地区",
+      "featured": false,
+      "short_desc": "节点落在香港/大陆/俄罗斯等非支持区，或终端子进程未走系统代理导致真实 IP 漏出",
+      "verdict": "不是账号被封，而是这条请求到达上游服务器时的实际出口 IP 落在了 OpenAI / Anthropic 不支持的国家或地区（常见为香港节点、IPv6 直连漏出，或 CLI 子进程没读系统代理）。",
+      "root_causes": [
+        "代理节点选了香港/澳门节点（OpenAI 与 Anthropic 均不支持香港出口）",
+        "浏览器走了代理，但终端 CLI / IDE 子进程未配置 HTTP_PROXY 或未开 TUN 模式，直接走了本地直连",
+        "双栈网络下 IPv4 走了代理而 IPv6 直连漏出，或分流规则漏掉了 api.openai.com / api.anthropic.com"
+      ],
+      "quick_fixes": [
+        "先打开本站 /ip 一键核对「ChatGPT 出口」「Claude 出口」「IPv6 出口」与 DNS 是否一致落在支持区（如美/日/新）",
+        "桌面代理开启 TUN 模式，或在终端显式设置 HTTPS_PROXY / ALL_PROXY 并关闭直连 IPv6",
+        "核对分流规则，确保 auth、api 与 chat 全部域名统一走同一条支持区固定出口"
+      ],
+      "dont_do": "切忌只看某个 IP 网站显示「美国 90 分」就以为没问题——一定要按目标域名实测真实分流出口。",
+      "chapter": "01",
+      "wiki_href": "/article/wiki-01-network-env#sec-1",
+      "article_href": "/article/ai-region-not-supported-split-tunneling-ip-guide",
+      "tool_cta": {
+        "label": "5 秒实测 AI 分流出口",
+        "href": "/ip"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "codex-downgrade-probe-400-disabled",
+      "code": "400 'disabled' is not supported with 'gpt-6.3-astra'",
+      "raw_messages": [
+        "'disabled' is not supported with the 'gpt-6.3-astra' model",
+        "audio content omitted because you do not support audio input"
+      ],
+      "aliases": [
+        "disabled is not supported with",
+        "gpt-6.3-astra",
+        "gpt-5.6-luna",
+        "audio content omitted",
+        "codex 降智探针",
+        "codex 静默降智"
+      ],
+      "http_status": "400",
+      "category": "quota",
+      "products": [
+        "codex",
+        "chatgpt"
+      ],
+      "product_label": "Codex / ChatGPT",
+      "severity": "quota",
+      "ban_status": "风控标记 · 账号可能已被静默路由至降级池",
+      "featured": false,
+      "short_desc": "Codex 实测探针返回 400 或拒收原生音频，提示请求已被 OpenAI 风控静默路由至降级模型池",
+      "verdict": "不是封号，但属于强风控降级信号。社区实测发现，被 OpenAI 打标静默降智的 Codex 账号会被路由到不支持 disabled 推理参数或原生音频输入的降级池，导致探针约 5 秒直接报错。",
+      "root_causes": [
+        "短时间高并发刷量或超周限安全阈值（新号 > 0.8 周限 / 老号 > 1.2 周限）触发临时降智",
+        "使用原版 sub2api 等反代暴露非原生 TLS 指纹被直接打标",
+        "自用号撞限后切第三方中转在同一会话里续跑，被拓扑聚类连坐标记为「分发号」（长期降智）"
+      ],
+      "quick_fixes": [
+        "立刻停止高并发刷量与任何反代/中转续跑，退出全部陌生活跃会话并固定独享干净出口",
+        "纯直登刷量触发的临时降智：停手静置约 2 天后再复测通常可解除",
+        "若已被打成分发号导致长期降智，静置周期可能长达近 3 个月，生产环境建议隔离换干净自用号"
+      ],
+      "dont_do": "严禁在自用号额度用完后，把同一个会话无缝切给第三方中转站接着跑。",
+      "chapter": "06",
+      "wiki_href": "/article/wiki-06-quota-downgrade#sec-1",
+      "article_href": "/article/chatgpt-rate-limit-downgrade-fix-2026",
+      "tool_cta": {
+        "label": "测出口 IP 风险分",
+        "href": "/ip"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "gemini-429-resource-exhausted",
+      "code": "429 RESOURCE_EXHAUSTED",
+      "raw_messages": [
+        "429 RESOURCE_EXHAUSTED",
+        "Quota exceeded for quota metric 'Generate Content API requests per minute'",
+        "Resource has been exhausted (e.g. check quota)."
+      ],
+      "aliases": [
+        "resource_exhausted",
+        "429 resource_exhausted",
+        "quota exceeded for quota metric",
+        "gemini 429",
+        "gemini cli 429",
+        "antigravity 额度耗尽"
+      ],
+      "http_status": "429",
+      "category": "quota",
+      "products": [
+        "gemini",
+        "antigravity"
+      ],
+      "product_label": "Gemini / Antigravity",
+      "severity": "quota",
+      "ban_status": "非封号 · 配额池或免费层限速触顶",
+      "featured": false,
+      "short_desc": "Gemini API 免费层 RPM/RPD 触顶，或 Google AI Pro/Ultra 单一池高频耗尽",
+      "verdict": "不是封号。常见于 AI Studio 免费 Key 撞上每分钟/每日请求上限，或者 Google AI Pro / Ultra 把所有问答与写代码全怼进单一端导致配额池见底（旧版 Antigravity v2.38.0 缓存故障也会异常烧空周限）。",
+      "root_causes": [
+        "AI Studio 免费 API Key 并发或日请求数达到限额（未绑定 Cloud Billing 升级 Pay-as-you-go）",
+        "Antigravity 客户端停留在有缓存命中率故障的旧版本（如 v2.38.0），每轮全量重算烧穿周限",
+        "把日常闲聊检索和重度本地编码全挤在同一个端，未利用多池分流"
+      ],
+      "quick_fixes": [
+        "将 Antigravity 客户端升级至最新稳定版（v2.39.0+），每个任务结束后新开对话避免长上下文重算",
+        "善用多池分流：日常资料检索放 Gemini 网页/App，多文件重构留给 Antigravity 或合规 CLI",
+        "走 Gemini API 开发者接口时，在 Google AI Studio 核对当前项目是否已绑定 Billing，或切备用中转"
+      ],
+      "dont_do": "不要拿个人订阅去挂第三方反代池「拼额度」，一旦触发 403 TOS_VIOLATION 会直接停用服务。",
+      "chapter": "06",
+      "wiki_href": "/article/wiki-06-quota-downgrade#sec-3",
+      "article_href": "/article/setup-gemini-and-antigravity",
+      "tool_cta": {
+        "label": "对比 Gemini CLI 中转与订阅价",
+        "href": "/api-transit/gemini-cli"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "oauth-refresh-token-reused",
+      "code": "refresh_token_reused / OAuth token expired",
+      "raw_messages": [
+        "Your refresh token has already been used",
+        "refresh_token_reused",
+        "OAuth token expired. Please log in again."
+      ],
+      "aliases": [
+        "refresh_token_reused",
+        "refresh token has already been used",
+        "oauth token expired",
+        "token expired",
+        "codex 登录失效",
+        "claude code 登录过期"
+      ],
+      "http_status": "401",
+      "category": "relay_cli",
+      "products": [
+        "codex",
+        "claude-code",
+        "chatgpt",
+        "claude"
+      ],
+      "product_label": "Codex CLI / Claude Code",
+      "severity": "safe",
+      "ban_status": "非封号 · 本地 OAuth 刷新令牌冲突或过期",
+      "featured": false,
+      "short_desc": "多终端/多机器复制同一份 auth.json 触发令牌轮换冲突，或本地会话过期需重新授权",
+      "verdict": "不是封号。OAuth 采用一次性轮换机制（Refresh Token Rotation）：当你在两台机器或两个进程里共用同一份复制出来的登录凭据文件时，一边刷新后另一边的旧 token 就会立刻报已使用。",
+      "root_causes": [
+        "手动把一台电脑上的 ~/.codex/auth.json 或 Claude 本地凭据目录直接拷贝到另一台设备/容器里共用",
+        "同时打开多个旧版 CLI 进程并发刷新同一份本地令牌，触发服务端强制撤销旧 refresh token",
+        "长时间未用或刚改过账号密码 / 点过「退出所有设备」，原有登录态自然失效"
+      ],
+      "quick_fixes": [
+        "在当前设备走官方命令先注销再重新登录（如 codex logout && codex login，或 Claude Code 内执行 /logout → /login）",
+        "每台需要使用的设备各自独立完成一次官方 OAuth 登录，绝不跨机拷贝凭据文件",
+        "若跨设备远程开发，用 Ping4U 远程连接自己电脑上的本机 Agent，避免多机重复持证"
+      ],
+      "dont_do": "不要把 auth.json 打包同步到网盘、Git 仓库或给多台服务器共享挂载。",
+      "chapter": "07",
+      "wiki_href": "/article/wiki-07-tools-cli-proxy#sec-2",
+      "article_href": "/article/claude-code-subscription-login",
+      "tool_cta": {
+        "label": "了解跨端远程连接本机 Agent",
+        "href": "/ping4u/"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "cloudflare-403-1010-blocked",
+      "code": "Cloudflare 403 / Error 1010 / Blocked",
+      "raw_messages": [
+        "Sorry, you have been blocked",
+        "Error 1010: The owner of this website has banned your access based on your browser's signature",
+        "Just a moment... Checking your browser"
+      ],
+      "aliases": [
+        "error 1010",
+        "sorry, you have been blocked",
+        "cloudflare challenge",
+        "just a moment",
+        "403 html",
+        "cf 拦截"
+      ],
+      "http_status": "403",
+      "category": "network_region",
+      "products": [
+        "chatgpt",
+        "claude",
+        "relay"
+      ],
+      "product_label": "ChatGPT / Claude / 中转站",
+      "severity": "safe",
+      "ban_status": "非封号 · 边缘 WAF 拦截当前节点或指纹",
+      "featured": false,
+      "short_desc": "接口返回 HTML 而不是 JSON，多为共享机场脏 IP 或异常 UA 触发 Cloudflare 边缘拦截",
+      "verdict": "不是账号封禁。只要你看到 `Sorry, you have been blocked`、`Error 1010` 或响应体是一整段 Cloudflare HTML 页面，请求根本还没到达官方账号鉴权层，而是在边缘防火墙被挡了下来。",
+      "root_causes": [
+        "当前共享机场出口 IP 滥用评分过高，被 Cloudflare 强制弹盾或直接拒绝",
+        "使用指纹浏览器过度魔改 User-Agent / TLS 指纹，触发 Error 1010 浏览器签名拦截",
+        "国内访问部分中转站域名时多绕了一层高风险代理，触发中转站自己的 CF WAF 规则"
+      ],
+      "quick_fixes": [
+        "先用 /ip 核对当前出口 IP 纯净度与滥用标记，换一条干净、低滥用评分的独享或静态支持区节点",
+        "还原标准官方浏览器（关闭极端指纹伪装插件），清理站点 Cookie 后无痕重试",
+        "若是调用国内可直连的第三方 API 中转站，将中转域名加入直连规则绕开脏代理节点"
+      ],
+      "dont_do": "不要把 Cloudflare 拦截当成封号去写申诉信，官方账号审核无法解除第三方机场 IP 的 CF 拦截。",
+      "chapter": "01",
+      "wiki_href": "/article/wiki-01-network-env#sec-1",
+      "article_href": "/article/chatgpt-claude-ip-purity-dns-webrtc-leak-check",
+      "tool_cta": {
+        "label": "一键测当前 IP 滥用分与泄露",
+        "href": "/ip"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "relay-502-503-504-upstream-timeout",
+      "code": "502 / 503 / 504 Upstream / Gateway Timeout",
+      "raw_messages": [
+        "502 Bad Gateway",
+        "503 Service Temporarily Unavailable",
+        "504 Gateway Time-out",
+        "upstream_error: no available channel"
+      ],
+      "aliases": [
+        "502 bad gateway",
+        "503 service unavailable",
+        "504 gateway timeout",
+        "upstream_error",
+        "no available channel",
+        "中转站 502",
+        "中转站超时"
+      ],
+      "http_status": "502/504",
+      "category": "relay_cli",
+      "products": [
+        "relay",
+        "claude-code",
+        "codex"
+      ],
+      "product_label": "API 中转站 / 代理链路",
+      "severity": "safe",
+      "ban_status": "非封号 · 上游渠道或网关超时",
+      "featured": false,
+      "short_desc": "中转站上游池断流、无可用渠道，或长推理流式输出超过代理/网关读取超时",
+      "verdict": "与个人账号安全无关。走中转站时 `502/503/504` 或 `no available channel` 通常是该分组上游渠道临时断流维护，或者深度思考模型首字耗时太长、撞上了网关默认 60 秒读取超时。",
+      "root_causes": [
+        "中转站当前分组对应的上游逆向池/官方号池大面积掉线或维护（no available channel）",
+        "深度推理模型（高 reasoning effort）长时间思考无首字回传，触发中间网关或本地代理 504 超时",
+        "本地代理链路丢包严重，导致 SSE 流式响应中途断开"
+      ],
+      "quick_fixes": [
+        "查看中转站公告或切换该站点的官方直连高稳分组，先确认不是全站上游故障",
+        "若使用超高思考强度导致 504，适当调低单次 reasoning effort 或把大任务拆小",
+        "长期频繁 502/504 的低价站往往依赖脆弱逆向池，建议对比本机实测延迟与稳定性更高的透明站点"
+      ],
+      "dont_do": "不要在明知中转站大面积 502 时一次性大额预充，优先小额试跑并实测延迟与缓存命中。",
+      "chapter": "07",
+      "wiki_href": "/article/wiki-07-tools-cli-proxy#sec-3",
+      "article_href": "/article/ai-api-relay-rate-benchmark-and-subscription-price-guide",
+      "tool_cta": {
+        "label": "本机浏览器直连测速中转站",
+        "href": "/api-transit"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "model-not-found-or-not-allowed",
+      "code": "model_not_found / model_not_allowed",
+      "raw_messages": [
+        "The model `...` does not exist or you do not have access to it.",
+        "model_not_found",
+        "model_not_allowed"
+      ],
+      "aliases": [
+        "model_not_found",
+        "model_not_allowed",
+        "does not exist or you do not have access",
+        "无权访问该模型",
+        "模型不存在"
+      ],
+      "http_status": "404",
+      "category": "relay_cli",
+      "products": [
+        "chatgpt",
+        "codex",
+        "claude",
+        "claude-code",
+        "relay"
+      ],
+      "product_label": "OpenAI / Claude / 中转站",
+      "severity": "safe",
+      "ban_status": "非封号 · 模型 ID 拼写或渠道分组权限不匹配",
+      "featured": false,
+      "short_desc": "请求的模型名称已下线/拼错、OpenAI 组织未完成验证，或中转站 Key 分组未勾选该模型",
+      "verdict": "不是封号。常见于客户端升级后切了新的默认模型别名，而中转站后台还没加映射；或者 OpenAI 部分最新旗舰/推理模型要求 API 组织先完成实名验证或达到对应 Tier。",
+      "root_causes": [
+        "中转站令牌绑定的分组未开启该模型，或中转站只支持特定带日期后缀的快照模型名",
+        "官方 API 账号未达到该模型的 Tier 门槛，或未完成 OpenAI 组织身份验证（Verify Organization）",
+        "配置文件里手写了已退役或带多余空格的模型 ID"
+      ],
+      "quick_fixes": [
+        "调用该渠道的 /v1/models 列表接口核对真实可用的精确模型 ID",
+        "在 CLI 里显式加 --model <已确认支持的模型ID> 单独测试，定位是否是默认别名问题",
+        "走中转站时到后台「令牌管理」核对所属分组权限与模型白名单"
+      ],
+      "dont_do": "不要盲目以为账号被降级或封禁而注销重装，先核对 /v1/models 返回列表。",
+      "chapter": "07",
+      "wiki_href": "/article/wiki-07-tools-cli-proxy#sec-3",
+      "article_href": "/article/error-claude-code-relay-403-client-not-allowed",
+      "tool_cta": {
+        "label": "按模型家族筛选支持的中转站",
+        "href": "/api-transit"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "claude-sms-2fa-unable-to-send-code",
+      "code": "Claude 短信 2FA 无法发码 / 登录锁死",
+      "raw_messages": [
+        "Unable to send verification code",
+        "Could not send SMS code"
+      ],
+      "aliases": [
+        "unable to send verification code",
+        "could not send sms code",
+        "claude 短信收不到",
+        "claude 2fa 锁死",
+        "claude 无法发码"
+      ],
+      "http_status": "400",
+      "category": "auth_login",
+      "products": [
+        "claude",
+        "claude-code"
+      ],
+      "product_label": "Claude / Claude Code",
+      "severity": "ban",
+      "ban_status": "高危 · 短信通道故障导致账号锁死",
+      "featured": false,
+      "short_desc": "开启纯短信 2FA 后登录提示无法发码，网页端与 Claude Code 同时卡死，客服文档写明不能代关",
+      "verdict": "不是主动违规封号，但杀伤力极高。近期多国付费 Pro/Max/Ultra 用户集中出现短信 2FA 无法发码，换设备或等 24 小时仍收不到，且想改号/关验证又必须先登录，形成死锁。",
+      "root_causes": [
+        "Anthropic 短信验证通道对部分国家/运营商号段异常中断或触发风控静默拒发",
+        "账号仅绑定了纯短信 2FA，没有提前备妥 TOTP 身份验证器或备用恢复码"
+      ],
+      "quick_fixes": [
+        "目前仍在线的 Claude 账号：切勿开启纯短信 2FA，优先绑定验证器 App 并离线保存备用码",
+        "已经锁死的付费账号：立即提交官方客服工单留存时间证据，要求按停用天数折算抵扣或人工解绑",
+        "长期无有效人工回复的付费纠纷，可保留账单凭证走正规消费者投诉渠道（如 FTC / BBB）推动处理"
+      ],
+      "dont_do": "不要在收不到码时 1 分钟内连续狂点重发（极易把短信通道打进更长的风控冷却期）。",
+      "chapter": "04",
+      "wiki_href": "/article/wiki-04-login-access#sec-6",
+      "article_href": "/article/wiki-04-login-access",
+      "tool_cta": {
+        "label": "看第 04 章登录防锁死实录",
+        "href": "/article/wiki-04-login-access#sec-6"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "google-invalid-grant-oauth-restricted",
+      "code": "invalid_grant / OAuth access restricted",
+      "raw_messages": [
+        "invalid_grant: Token has been expired or revoked.",
+        "This app is blocked",
+        "Access blocked: Authorization Error"
+      ],
+      "aliases": [
+        "invalid_grant",
+        "token has been expired or revoked",
+        "access blocked",
+        "authorization error",
+        "google oauth 失败",
+        "antigravity 登录失败"
+      ],
+      "http_status": "400",
+      "category": "auth_login",
+      "products": [
+        "gemini",
+        "antigravity"
+      ],
+      "product_label": "Gemini / Antigravity",
+      "severity": "safe",
+      "ban_status": "非主号封禁 · 授权已撤销或本机时间/地区异常",
+      "featured": false,
+      "short_desc": "Google OAuth 令牌过期/被撤销、系统时钟偏移，或账号地区受限导致客户端授权回调失败",
+      "verdict": "大多不是 Google 主号被封，而是 OAuth 授权令牌已过期/被你改密撤销、系统时间偏差过大，或浏览器回调与客户端走了不同的代理出口。",
+      "root_causes": [
+        "修改过 Google 密码或在安全设置里移除了第三方应用授权，旧本地令牌失效",
+        "浏览器登录 Google 与本地 IDE/CLI 回调走的不是同一条代理出口，或未开 TUN 导致回调超时",
+        "Google 账号关联地区仍锁在中国区，导致 Antigravity / Gemini 授权阶段直接拒绝"
+      ],
+      "quick_fixes": [
+        "核对电脑系统时间自动同步，关闭多余代理工具并开启全局 TUN，确保浏览器与本地客户端同出口",
+        "退出客户端登录态，清除旧本地授权缓存后用默认干净浏览器重新完成一次官方 OAuth 登录",
+        "若同时伴随地区不支持提示，先查 policies.google.com/terms 确认账号关联国再申诉改区"
+      ],
+      "dont_do": "不要用多号在同一个未隔离的默认浏览器 Profile 里反复来回切号点 OAuth 授权。",
+      "chapter": "04",
+      "wiki_href": "/article/wiki-04-login-access#sec-2",
+      "article_href": "/article/error-google-account-region-not-available",
+      "tool_cta": {
+        "label": "测本机出口与地区一致性",
+        "href": "/ip"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "antigravity-service-disabled",
+      "code": "This service has been disabled",
+      "raw_messages": [
+        "This service has been disabled",
+        "Your access to Antigravity has been disabled"
+      ],
+      "aliases": [
+        "this service has been disabled",
+        "service has been disabled",
+        "antigravity disabled",
+        "antigravity 停用申诉"
+      ],
+      "http_status": "403",
+      "category": "ban_appeal",
+      "products": [
+        "antigravity",
+        "gemini"
+      ],
+      "product_label": "Antigravity",
+      "severity": "ban",
+      "ban_status": "高危 · 单产品禁用（未封 Google 主号）",
+      "featured": false,
+      "short_desc": "单产品权限被停用（未封 Google 主号），可填专用申诉表恢复",
+      "verdict": "Google 主号（Gmail / Drive 等）通常仍然完好，只是 Antigravity 单产品权限被自动风控停用，手敲真实开发用途提交专用申诉表仍有不错恢复率。",
+      "root_causes": [
+        "曾接入非官方桥接/反代脚本，或共享机场节点触发自动风控误杀",
+        "多账号同设备频繁切换，或所在家庭组/批量起号环境触发连坐"
+      ],
+      "quick_fixes": [
+        "先确认 Gmail 正常可用，避免盲目走 Google 主号停用通用通道",
+        "彻底清理非官方反代与代理泄露后，进入 Antigravity 专用申诉表单手敲具体个人开发用途提交",
+        "等待人工复核期间勿反复重复提交同一表单"
+      ],
+      "dont_do": "不要复制网上千篇一律的 AI 套话申诉信，也不要申诉期间继续用同一脏节点测号。",
+      "chapter": "09",
+      "wiki_href": "/article/wiki-09-suspension-appeal#sec-2",
+      "article_href": "/article/error-antigravity-service-disabled-appeal",
+      "tool_cta": {
+        "label": "测当前节点是否干净",
+        "href": "/ip"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "chatgpt-phone-suspended",
+      "code": "phone_suspended",
+      "raw_messages": [
+        "phone_suspended",
+        "This phone number is already linked to the maximum number of accounts / suspended"
+      ],
+      "aliases": [
+        "phone_suspended",
+        "phone suspended",
+        "手机号被封",
+        "接码平台 封禁",
+        "chatgpt 手机号"
+      ],
+      "http_status": "400",
+      "category": "auth_login",
+      "products": [
+        "chatgpt",
+        "codex"
+      ],
+      "product_label": "ChatGPT",
+      "severity": "ban",
+      "ban_status": "高危 · 接码号段连坐拦截",
+      "featured": false,
+      "short_desc": "接码平台的号码曾关联被封账户，需换干净号码或改用 2FA",
+      "verdict": "你输入的手机号（绝大多数来自廉价接码平台）此前已经关联过违规或被封的 OpenAI 账号，被官方拉入风控黑名单。",
+      "root_causes": [
+        "使用公开接码平台或循环回收虚拟号注册/绑定 ChatGPT，号码前任主人已被封号",
+        "同一批接码号段被灰产脚本集中起号，整段被 OpenAI 标记"
+      ],
+      "quick_fixes": [
+        "注册或核验时彻底弃用廉价共享接码号，改用干净实体海外卡或可长期持有的正规号",
+        "已有账号尽快在账户安全里启用 TOTP 身份验证器（2FA），按第 04 章指引解除对脆弱短信验证的依赖"
+      ],
+      "dont_do": "不要用同一个被标记的接码号反复硬试注册，会把你当前的邮箱和 IP 一并打上高危标签。",
+      "chapter": "02",
+      "wiki_href": "/article/wiki-02-register-region-kyc#sec-2",
+      "article_href": "/article/error-chatgpt-phone-suspended",
+      "tool_cta": {
+        "label": "看 ChatGPT 10 分钟开号通关",
+        "href": "/article/setup-chatgpt-and-codex"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "google-sms-244444-96831",
+      "code": "244444 / 96831 海外短号短信",
+      "raw_messages": [
+        "Send a text message to 244444",
+        "Send SMS to 96831"
+      ],
+      "aliases": [
+        "244444",
+        "96831",
+        "反向短信",
+        "google 反向短信",
+        "google 短号",
+        "+86 发不出"
+      ],
+      "http_status": "",
+      "category": "auth_login",
+      "products": [
+        "gemini",
+        "antigravity"
+      ],
+      "product_label": "Google / Gemini",
+      "severity": "ban",
+      "ban_status": "高危 · +86 无法上行发送易死循环",
+      "featured": false,
+      "short_desc": "异常登录触发反向国际短信验证，+86 手机号默认拦截导致死循环",
+      "verdict": "不是封号，但一旦触发极难脱身。Google 对异常环境登录会要求手机主动向海外短号（如 244444 / 96831）发验证短信，国内 +86 运营商默认拦截国际短号，导致彻底卡死。",
+      "root_causes": [
+        "频繁切代理节点、清浏览器缓存或换新设备登录 Google，且未提前配好 Passkey / 8 位备用码",
+        "主号仍仅依赖 +86 手机号做唯一风控核验通道"
+      ],
+      "quick_fixes": [
+        "尚未锁死的账号立刻配齐「Passkey + 8 位备用码 + 验证器云同步」，以后遇到异常优先走备用码",
+        "已卡住时切回此前长期稳定登录的老设备与原固定节点静置一段时间，尝试点击「改用其他方式验证」"
+      ],
+      "dont_do": "不要在触发反向短信期间反复切不同国家节点或换指纹浏览器狂试登录。",
+      "chapter": "04",
+      "wiki_href": "/article/wiki-04-login-access#sec-1",
+      "article_href": "/article/error-google-sms-244444-96831",
+      "tool_cta": {
+        "label": "先做 60 秒账号风控自检",
+        "href": "/article"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "google-qr-code-verification",
+      "code": "Google 强制扫码安全验证",
+      "raw_messages": [
+        "Scan QR code to verify it's you",
+        "Verify your identity by scanning QR code"
+      ],
+      "aliases": [
+        "扫码验证",
+        "强制扫码",
+        "scan qr code",
+        "google 二维码验证",
+        "google 扫码失败"
+      ],
+      "http_status": "",
+      "category": "auth_login",
+      "products": [
+        "gemini",
+        "antigravity"
+      ],
+      "product_label": "Google / Gemini",
+      "severity": "safe",
+      "ban_status": "非封号 · 设备与出口一致性核验",
+      "featured": false,
+      "short_desc": "新设备或节点跳变触发手机扫码，需保持电脑与手机公网出口一致",
+      "verdict": "不是封号，是 Google 对新设备/跳变出口发起的跨端核验。扫码失败 90% 是因为手机和电脑走的是两个不同地区的公网出口。",
+      "root_causes": [
+        "电脑挂美区节点登录，手机却用国内流量或另一条新加坡节点去扫二维码",
+        "扫码用微信等内置浏览器打开，而不是系统相机 + 已登 Google 的原生浏览器"
+      ],
+      "quick_fixes": [
+        "先让手机和电脑连接到完全相同的代理节点（可用 /ip 分别确认两边出口 IP 一致）",
+        "用手机系统相机扫描二维码，在系统默认浏览器中完成验证"
+      ],
+      "dont_do": "不要在手机没开同节点代理时硬扫十几次，连续失败会升级为反向短号短信验证。",
+      "chapter": "04",
+      "wiki_href": "/article/wiki-04-login-access#sec-2",
+      "article_href": "/article/error-google-qr-code-verification",
+      "tool_cta": {
+        "label": "核对手机与电脑出口 IP",
+        "href": "/ip"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "google-account-region-not-available",
+      "code": "Google 地区不可用 / Unsupported country",
+      "raw_messages": [
+        "Gemini isn't currently supported in your country",
+        "This feature isn't available in your country",
+        "Unsupported country"
+      ],
+      "aliases": [
+        "unsupported country",
+        "isn't currently supported in your country",
+        "not available in your country",
+        "地区不可用",
+        "google 改区",
+        "gemini 地区不支持"
+      ],
+      "http_status": "403",
+      "category": "network_region",
+      "products": [
+        "gemini",
+        "antigravity"
+      ],
+      "product_label": "Gemini / Antigravity",
+      "severity": "safe",
+      "ban_status": "非封号 · Google 账号归属地区锁死",
+      "featured": false,
+      "short_desc": "挂美区节点仍提示不可用，多为 Google 账号关联地区锁在中国区",
+      "verdict": "挂了干净美区节点还提示不可用，往往不是节点问题——Google 账号内部有 5 套彼此独立的地区信息，决定 AI 准入的是「账号归属地区」，必须填官方改区表单而不是只改个人地址。",
+      "root_causes": [
+        "Google 账号归属地（policies.google.com/terms 登录后显示的国家）锁在中国大陆或非支持区",
+        "误把「个人信息地址」或「Play 商店地址」当成了账号归属地，改错了地方",
+        "本地 Antigravity language_server 子进程未走代理（未开 TUN）"
+      ],
+      "quick_fixes": [
+        "登录后打开 policies.google.com/terms 核实账号归属地区；若非支持区，通过 policies.google.com/country-association 表单提交改区申请",
+        "同时用 /ip 核对实时公网出口，并为桌面代理开启 TUN 模式接管子进程流量"
+      ],
+      "dont_do": "不要在表单审核通过前频繁跨国换节点或同时挂多份不同国家的付款资料。",
+      "chapter": "02",
+      "wiki_href": "/article/wiki-02-register-region-kyc#sec-1",
+      "article_href": "/article/error-google-account-region-not-available",
+      "tool_cta": {
+        "label": "核对真实出口地区与分流",
+        "href": "/ip"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "claude-verification-portal-kyc",
+      "code": "Verification Portal / Claude 弹 KYC",
+      "raw_messages": [
+        "Verification Portal",
+        "Please verify your identity to continue using Claude"
+      ],
+      "aliases": [
+        "verification portal",
+        "verify your identity",
+        "claude kyc",
+        "claude 弹 kyc",
+        "claude 护照认证"
+      ],
+      "http_status": "403",
+      "category": "ban_appeal",
+      "products": [
+        "claude",
+        "claude-code"
+      ],
+      "product_label": "Claude",
+      "severity": "ban",
+      "ban_status": "高危 · 身份核验，中国护照通过后极易秒封",
+      "featured": false,
+      "short_desc": "高风险 IP 或虚拟卡触发身份核验，使用中国护照通过后极易秒封",
+      "verdict": "属于高危风控核验门槛。Anthropic 对高风险 IP、可疑虚拟卡或批量环境会弹出 Verification Portal 要求人脸+证件 KYC，实测使用不支持地区的证件（如中国大陆护照）提交后大概率直接触发封禁。",
+      "root_causes": [
+        "共享脏节点、注册与支付地区严重不匹配，或使用了被高频滥用的共享虚拟卡段",
+        "本机曾封过号且未清理 Claude Code 本地身份缓存就直接登新号"
+      ],
+      "quick_fixes": [
+        "弹 KYC 时先暂停操作、不要贸然拿中国大陆护照直接上传验证",
+        "复盘出口纯净度与支付渠道（长期最稳是固定干净出口 + 独立美区 Apple 礼品卡内购）",
+        "若确实无法通过合规地区身份核验，及时取消对应商店自动续费止损"
+      ],
+      "dont_do": "切勿购买来路不明的假证件或花钱找陌生人代过 KYC，极易导致二次清算且丢失账号控制权。",
+      "chapter": "02",
+      "wiki_href": "/article/wiki-02-register-region-kyc#sec-3",
+      "article_href": "/article/error-claude-verification-portal-kyc",
+      "tool_cta": {
+        "label": "看 Claude 10 分钟开号通关",
+        "href": "/article/setup-claude-and-claude-code"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "claude-account-disabled",
+      "code": "Your account has been disabled",
+      "raw_messages": [
+        "Your account has been disabled after an automatic review of your recent activities."
+      ],
+      "aliases": [
+        "your account has been disabled",
+        "account has been disabled",
+        "automatic review",
+        "claude 封号",
+        "claude 申诉"
+      ],
+      "http_status": "403",
+      "category": "ban_appeal",
+      "products": [
+        "claude",
+        "claude-code"
+      ],
+      "product_label": "Claude",
+      "severity": "ban",
+      "ban_status": "高危 · 自动风控封禁，可申请人工复核",
+      "featured": false,
+      "short_desc": "触发 Sift / 指纹或 IP 暴露自动封禁，可申请人工日志复核",
+      "verdict": "属于 Anthropic 自动风控封禁。若是本人正常自注自充、因偶发节点波动或指纹误杀被封，通过官方申诉表如实写明日常编程/写作场景申请人工日志复核，存在恢复案例。",
+      "root_causes": [
+        "DNS 泄露、国行手机直连/WAPI 或共享机场脏 IP 暴露受限地区来源",
+        "拿订阅 OAuth 凭证接第三方反代/号池，或本机残留旧封号缓存连坐新号",
+        "使用了黑卡、高频拒付卡段或跨区灰产代充"
+      ],
+      "quick_fixes": [
+        "先用 /ip 查明是否存在 DNS / IPv6 / 分流泄露，定位根因再决定是否申诉或换环境",
+        "通过 Anthropic 官方复议入口手写克制、具体的个人真实使用经过，请求人工复核",
+        "若走 App Store 内购订阅，密切留意审核邮件，一旦终审拒封立即手动取消自动续费"
+      ],
+      "dont_do": "不要在未清理本机 Claude Code 缓存与更换干净出口前直接注册下一个号（几乎必在 48 小时内连坐）。",
+      "chapter": "09",
+      "wiki_href": "/article/wiki-09-suspension-appeal#sec-3",
+      "article_href": "/article/claude-account-appeal",
+      "tool_cta": {
+        "label": "测本机是否存在 DNS/IP 泄露",
+        "href": "/ip"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "claude-final-decision-cancel-refund",
+      "code": "We've made a final decision",
+      "raw_messages": [
+        "We've made a final decision to uphold the suspension of your account."
+      ],
+      "aliases": [
+        "final decision",
+        "made a final decision",
+        "uphold the suspension",
+        "终审拒封",
+        "封号退款",
+        "取消续费"
+      ],
+      "http_status": "",
+      "category": "ban_appeal",
+      "products": [
+        "claude",
+        "chatgpt"
+      ],
+      "product_label": "Claude / ChatGPT",
+      "severity": "ban",
+      "ban_status": "终局封禁 · 务必立刻手动取消商店自动续费",
+      "featured": false,
+      "short_desc": "申诉终审维持封禁，若走 App Store 订阅需手动取消续费并申请退款",
+      "verdict": "申诉已终审维持封禁，该账号基本无法恢复。最容易踩的二次坑是：**账号被封后，Apple App Store / Google Play 不会自动帮你停掉下个月的自动扣款**，必须第一时间手动退订并走退款流程。",
+      "root_causes": [
+        "人工复核确认存在不可逆风控信号（如受限地区强特征、反代违规或黑卡源头）"
+      ],
+      "quick_fixes": [
+        "立刻打开 Apple 设置 → 订阅（或 Google Play 订阅页）手动取消对应套餐续费",
+        "在 reportaproblem.apple.com 选择该笔订阅订单提交退款申请",
+        "若准备重新开号，务必先按第 07 章彻底清理本地 CLI 旧身份缓存并更换干净出口"
+      ],
+      "dont_do": "不要反复发邮件纠缠已终审的工单，也不要忘了关 App Store 自动续费白白被扣下个月。",
+      "chapter": "10",
+      "wiki_href": "/article/wiki-10-billing-refund#sec-1",
+      "article_href": "/article/error-claude-final-decision-cancel-refund",
+      "tool_cta": {
+        "label": "看第 10 章扣费与退款实操",
+        "href": "/article/wiki-10-billing-refund#sec-1"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "chatgpt-selected-model-at-capacity",
+      "code": "Selected model is at capacity",
+      "raw_messages": [
+        "Selected model is at capacity. Please try a different model."
+      ],
+      "aliases": [
+        "selected model is at capacity",
+        "at capacity",
+        "please try a different model",
+        "模型容量已满"
+      ],
+      "http_status": "429",
+      "category": "quota",
+      "products": [
+        "chatgpt",
+        "codex"
+      ],
+      "product_label": "ChatGPT",
+      "severity": "quota",
+      "ban_status": "非封号 · 疑似账号临时限流标记",
+      "featured": false,
+      "short_desc": "账号被标记限流或算力拥挤，建议清理异地活跃会话并重开 2FA",
+      "verdict": "看似是「官方服务器拥挤」，但如果同一时间别人的正常付费号都能用、只有你的号反复弹这句，多半是你的账号因环境频繁跳变或共享调用被打上了临时限流标记。",
+      "root_causes": [
+        "账号下挂着多台异地旧设备会话，或经常在不同国家节点间来回切换",
+        "拼车号/成品号多人高频并发调用触发软限流标记"
+      ],
+      "quick_fixes": [
+        "按社区实测有效的 3 小时重置流：修改密码 → 重新确认/重绑 2FA → 点击「退出所有设备登录」",
+        "固定一个干净独享支持区节点，静置约 3 小时后再重新登录测试高阶推理模型"
+      ],
+      "dont_do": "不要在反复弹 at capacity 时不断切 5 个不同国家节点硬刷，只会加重风控标记。",
+      "chapter": "06",
+      "wiki_href": "/article/wiki-06-quota-downgrade#sec-2",
+      "article_href": "/article/error-chatgpt-selected-model-at-capacity",
+      "tool_cta": {
+        "label": "测出口 IP 纯净度",
+        "href": "/ip"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "chatgpt-5h-quota-shrink-downgrade",
+      "code": "5 小时额度缩水 / 明显降智",
+      "raw_messages": [
+        "You've reached your usage limit",
+        "5 小时额度缩水"
+      ],
+      "aliases": [
+        "5 小时额度缩水",
+        "5小时额度",
+        "降智",
+        "突然变傻",
+        "chatgpt 降智",
+        "codex 降智"
+      ],
+      "http_status": "",
+      "category": "quota",
+      "products": [
+        "chatgpt",
+        "codex"
+      ],
+      "product_label": "ChatGPT / Codex",
+      "severity": "quota",
+      "ban_status": "非封号 · 脏 IP / 异常会话触发降级路由",
+      "featured": false,
+      "short_desc": "共享脏 IP 或多端异常会话触发风控降级，排查活跃设备与固定出口",
+      "verdict": "大多数情况不是官方整体削弱模型，而是你的账号因为共享脏 IP（PoW 难度飙升）、陌生活跃会话、默认开启定位，或放凉长对话缓存失效，导致额度骤降或被静默调度到轻量模型。",
+      "root_causes": [
+        "活跃会话列表挂着陌生地区登录设备（甚至账号已被盗拿去跑反代）",
+        "万人共用机场脏 IP 导致 OpenAI 提高 PoW 难度并收紧推理预算",
+        "在放凉的超长对话里随手发短句，Prompt Cache 过期致单句多烧数十至上百倍额度"
+      ],
+      "quick_fixes": [
+        "进 ChatGPT「设置 → 账户安全与登录 → 活跃会话」清退陌生设备，必要时全端登出并开 2FA",
+        "用 /ip 检查出口纯净度并切独享静态节点，同时关闭客户端默认定位权限",
+        "用 Codex CLI 探针快速验证是否已进降级池，闲聊或新任务一律新开会话"
+      ],
+      "dont_do": "不要在发现异常异地登录时只换密码不点「退出所有设备登录」，旧会话令牌可能仍在后台偷烧额度。",
+      "chapter": "06",
+      "wiki_href": "/article/wiki-06-quota-downgrade#sec-1",
+      "article_href": "/article/chatgpt-rate-limit-downgrade-fix-2026",
+      "tool_cta": {
+        "label": "测本机出口 IP 风险分",
+        "href": "/ip"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "card-has-been-declined",
+      "code": "Your card has been declined",
+      "raw_messages": [
+        "Your card has been declined.",
+        "card_declined"
+      ],
+      "aliases": [
+        "your card has been declined",
+        "card declined",
+        "card_declined",
+        "付款被拒",
+        "银行卡被拒",
+        "stripe 拒付"
+      ],
+      "http_status": "402",
+      "category": "payment_billing",
+      "products": [
+        "chatgpt",
+        "claude"
+      ],
+      "product_label": "ChatGPT / Claude",
+      "severity": "quota",
+      "ban_status": "非封号 · 支付风控拒付（连试多次易连坐账号）",
+      "featured": false,
+      "short_desc": "卡段风控或账单地址与出口 IP 不一致，可改走美区 Apple 礼品卡内购",
+      "verdict": "不是封号，是 Stripe 支付风控拦截了当前卡段、账单地址或脏 IP 环境。核心原则是拒付 1–2 次立刻停手换通道，不要拿同一张卡在脏 IP 下连点十次触发账号级连坐。",
+      "root_causes": [
+        "虚拟卡 BIN 段已被 Stripe / OpenAI / Anthropic 列入高拒付黑名单",
+        "出口 IP 国家、账单地址免税州与发卡行地区冲突，或当前机场 IP 风险分过高"
+      ],
+      "quick_fixes": [
+        "立刻停止重复刷卡；用 /ip 确认出口位于干净支持区，账单地址选免税州（如俄勒冈/特拉华）",
+        "无合规海外实体卡时，优先改走独立美区 Apple ID 充值官方礼品卡在 iOS App 内购（综合最稳）",
+        "也可在官网先横向核对全球官方地区价与可核验代充渠道条件"
+      ],
+      "dont_do": "切忌连续换 4–5 张不同虚拟卡在同一个账号里疯狂尝试扣款，极易直接触发账号停用。",
+      "chapter": "03",
+      "wiki_href": "/article/wiki-03-payment-subscription#sec-1",
+      "article_href": "/article/chatgpt-claude-payment-guide",
+      "tool_cta": {
+        "label": "对比全球官方订阅地区价",
+        "href": "/market/official-prices"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "paid-still-showing-free",
+      "code": "已扣款但仍显示 Free 免费版",
+      "raw_messages": [
+        "Payment succeeded but account still shows Free plan"
+      ],
+      "aliases": [
+        "已扣款仍显示免费",
+        "扣款没到账",
+        "plus 没生效",
+        "restore purchase",
+        "恢复购买"
+      ],
+      "http_status": "",
+      "category": "payment_billing",
+      "products": [
+        "chatgpt",
+        "claude"
+      ],
+      "product_label": "ChatGPT / Claude",
+      "severity": "safe",
+      "ban_status": "非封号 · 账号错绑或商店回执未同步",
+      "featured": false,
+      "short_desc": "核对购买邮箱与登录账号是否一致，iOS 内购可在客户端点恢复购买",
+      "verdict": "钱已经扣了但界面还显示 Free，通常不是吞钱或封号，而是登错了邮箱/登录方式（如 Google 快捷登录与邮箱密码各建了一个号），或 iOS 内购凭据还没同步回服务器。",
+      "root_causes": [
+        "用邮箱登录与 Apple / Google 第三方快捷登录实际对应了两个不同账号",
+        "iOS App Store 订阅刚扣款，客户端本地缓存未刷新或订阅回执延迟同步"
+      ],
+      "quick_fixes": [
+        "核对扣款邮件收件箱与当前客户端「设置」里显示的账号邮箱是否完全一致",
+        "iOS 内购用户在 App 内点击「Restore Purchases（恢复购买）」，或完全退出重登刷新权益",
+        "若确认同一 Apple ID 错绑到了另一个 AI 账号，联系官方客服附带苹果订单编号核实或申请退款"
+      ],
+      "dont_do": "在确认上一笔订单去向前，不要立刻再点一次「立即订阅」导致重复扣费。",
+      "chapter": "10",
+      "wiki_href": "/article/wiki-10-billing-refund#sec-3",
+      "article_href": "/article/chatgpt-plus-missing",
+      "tool_cta": {
+        "label": "看第 10 章扣费与退款实操",
+        "href": "/article/wiki-10-billing-refund#sec-3"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "apple-id-72-hour-security-review",
+      "code": "Apple ID 72 小时安全审核 / 账号锁定",
+      "raw_messages": [
+        "Apple ID locked for security reasons",
+        "Your Apple Account has been locked for security reasons"
+      ],
+      "aliases": [
+        "72 小时安全审核",
+        "72小时",
+        "apple id locked for security reasons",
+        "apple id 锁定",
+        "美区礼品卡风控"
+      ],
+      "http_status": "",
+      "category": "payment_billing",
+      "products": [
+        "chatgpt",
+        "claude",
+        "gemini"
+      ],
+      "product_label": "App Store 内购",
+      "severity": "quota",
+      "ban_status": "高危支付风控 · 审核期强登会直接封 Apple ID",
+      "featured": false,
+      "short_desc": "跨区礼品卡充值审核期切忌用指纹浏览器强登，否则直接触发苹果封号",
+      "verdict": "新注外区 Apple ID 或首次大额充礼品卡极易触发苹果 72 小时风控拦截。此时硬点购买或切指纹浏览器强登，最容易把整个 Apple ID 连同里面的礼品卡余额一起锁死。",
+      "root_causes": [
+        "新注册的美区/土区 Apple ID 立刻大额兑换第三方来路不明礼品卡",
+        "在风控期反复切换设备/节点/指纹浏览器重试下单"
+      ],
+      "quick_fixes": [
+        "购买正规渠道礼品卡（如美区官网/支付宝 Pockyt），遇到审核提示先停手等待或按官方指引联系苹果客服解封",
+        "美区礼品卡在 App 里反复卡「购买未完成」时，保持干净网络用浏览器进 account.apple.com 的订阅页确认扣款",
+        "平时养号先下几个免费 App，避免首日直接大额冲 $100+ 套餐"
+      ],
+      "dont_do": "审核锁定期间严禁使用指纹浏览器、虚拟机或来回换 IP 强行登录该 Apple ID。",
+      "chapter": "03",
+      "wiki_href": "/article/wiki-03-payment-subscription#sec-3",
+      "article_href": "/article/error-apple-id-72-hour-security-review",
+      "tool_cta": {
+        "label": "看全球官方区价与礼品卡避坑",
+        "href": "/market/official-prices"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "google-family-group-country-mismatch",
+      "code": "无法加入 Google 家庭组 / 国家不一致",
+      "raw_messages": [
+        "Looks like you're not in the same country as the person who invited you",
+        "You can only switch family groups once every 12 months"
+      ],
+      "aliases": [
+        "not in the same country",
+        "family group",
+        "switch family groups once every 12 months",
+        "无法加入家庭组",
+        "国家不一致",
+        "12 个月换组"
+      ],
+      "http_status": "",
+      "category": "payment_billing",
+      "products": [
+        "gemini",
+        "antigravity"
+      ],
+      "product_label": "Google AI Pro / Ultra",
+      "severity": "safe",
+      "ban_status": "非封号 · 付款资料国家与 12 月换组硬限制",
+      "featured": false,
+      "short_desc": "主号与成员支付资料国家不匹配，且 12 个月内仅允许切换一次家庭组",
+      "verdict": "不是封号，是 Google 家庭组对成员的 Play 商店/付款资料国家以及「12 个月仅限换组一次」做的硬校验。",
+      "root_causes": [
+        "邀请人与受邀账号在 pay.google.com 中的付款资料国家不一致，或受邀号挂了多份不同国家付款资料",
+        "该账号过去 12 个月内已经加入并退出过其他家庭组，撞上了 12 个月锁定红线"
+      ],
+      "quick_fixes": [
+        "打开 pay.google.com 核对并只保留一份与车主一致国家的付款资料，同时确认实时 IP 与目标区一致",
+        "若已触发 12 个月换组锁定，该账号一年内无法换新家庭组，只能自订个人套餐或更换干净小号"
+      ],
+      "dont_do": "切忌买来路不明的廉价拼车家庭组，一旦车主翻车整组都会被连坐且浪费你 12 个月换组名额。",
+      "chapter": "08",
+      "wiki_href": "/article/wiki-08-multi-device-sharing#sec-1",
+      "article_href": "/article/error-google-family-group-country-mismatch",
+      "tool_cta": {
+        "label": "对比 Gemini 官方区价与独享方案",
+        "href": "/market/brands/gemini"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "google-created-with-multiple-accounts",
+      "code": "疑似跟多个账号一起创建",
+      "raw_messages": [
+        "It looks like this account was created or used with multiple other accounts to violate Google's policies."
+      ],
+      "aliases": [
+        "created or used with multiple other accounts",
+        "疑似跟多个账号一起创建",
+        "批量起号",
+        "google 连坐封号"
+      ],
+      "http_status": "",
+      "category": "ban_appeal",
+      "products": [
+        "gemini",
+        "antigravity"
+      ],
+      "product_label": "Google",
+      "severity": "ban",
+      "ban_status": "高危 · 灰产批量号/学生认证连坐停用",
+      "featured": false,
+      "short_desc": "灰产批量学生认证或同节点批量起号引发连坐封禁",
+      "verdict": "属于 Google 集群关联风控停用，极高频出现在买来的成品号、灰产批量学生认证号，或在同一脏节点上短时间连续注册多个 Google 账号的场景。",
+      "root_causes": [
+        "购买脚本批量起号的白号或低价灰产学生认证成品号",
+        "同一高滥用机场 IP / 同一浏览器设备短时间密集注册或切换多个新账号"
+      ],
+      "quick_fixes": [
+        "若是本人正规自用老号误伤，走 Google 停用申诉入口如实说明使用情况并配合手机验证解封",
+        "若是买来的低价成品号被清算，恢复概率极低，优先核查售后止损并改用干净环境自注自养"
+      ],
+      "dont_do": "切勿把灰产低价成品号和你的主力 Google 账号放在同一个浏览器 Profile 或同一个家庭组里。",
+      "chapter": "08",
+      "wiki_href": "/article/wiki-08-multi-device-sharing#sec-2",
+      "article_href": "/article/error-google-created-with-multiple-accounts",
+      "tool_cta": {
+        "label": "看 Gemini 10 分钟安全开号指南",
+        "href": "/article/setup-gemini-and-antigravity"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "claude-code-still-consuming-api-balance",
+      "code": "Claude Code 仍在消耗 API 余额",
+      "raw_messages": [
+        "Using API key billing instead of Claude Pro/Max subscription"
+      ],
+      "aliases": [
+        "仍在消耗 api 余额",
+        "claude code 扣 api 钱",
+        "anthropic_api_key 残留",
+        "claude code 订阅登录"
+      ],
+      "http_status": "",
+      "category": "relay_cli",
+      "products": [
+        "claude-code",
+        "claude"
+      ],
+      "product_label": "Claude Code",
+      "severity": "safe",
+      "ban_status": "非封号 · 本地环境变量优先级覆盖订阅",
+      "featured": false,
+      "short_desc": "环境变量残留 ANTHROPIC_API_KEY，需清理后执行 /logout 与 /login",
+      "verdict": "不是扣费 Bug，也不是订阅没开通。Claude Code 只要检测到环境变量或 settings.json 里存在 ANTHROPIC_API_KEY，就会默认走按量 API 计费而不是你的 Pro / Max 月付订阅。",
+      "root_causes": [
+        "~/.zshrc / ~/.bashrc / 系统环境变量里留着以前配过的 ANTHROPIC_API_KEY 或 ANTHROPIC_BASE_URL",
+        "~/.claude/settings.json 或项目目录 .claude/settings.json 的 env 字段覆盖了鉴权方式"
+      ],
+      "quick_fixes": [
+        "执行 env | grep -E '^(ANTHROPIC_|CLAUDE_)' 找出并删除所有残留的 API Key 与中转 Base URL",
+        "重开终端，在 Claude Code 内依次运行 /logout 和 /login，选择 Claude.ai 订阅账号登录，再用 /status 确认生效"
+      ],
+      "dont_do": "不要在保留中转站 ANTHROPIC_BASE_URL 的前提下尝试登录官方订阅。",
+      "chapter": "07",
+      "wiki_href": "/article/wiki-07-tools-cli-proxy#sec-2",
+      "article_href": "/article/claude-code-subscription-login",
+      "tool_cta": {
+        "label": "对比 Claude Code 订阅与中转",
+        "href": "/api-transit/claude-code"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "claude-code-new-account-banned-cleanup",
+      "code": "Claude Code 换新号仍两天被封",
+      "raw_messages": [
+        "New Claude account disabled after logging into Claude Code"
+      ],
+      "aliases": [
+        "换新号被封",
+        "两天被封",
+        "本地残留信号",
+        "claude code 清理缓存",
+        "claude code 防关联"
+      ],
+      "http_status": "403",
+      "category": "ban_appeal",
+      "products": [
+        "claude-code",
+        "claude"
+      ],
+      "product_label": "Claude Code",
+      "severity": "ban",
+      "ban_status": "高危 · 本地残留身份信号连坐新号",
+      "featured": false,
+      "short_desc": "本地残留旧账号身份配置信号，上新号前需清理本地认证缓存",
+      "verdict": "本机上一个 Claude 账号被封后，如果只换了邮箱和节点、没清干净本地 Claude Code 与系统钥匙串里残留的 3 项旧身份配置，新号一登就会被精准关联，往往 24–48 小时内复封。",
+      "root_causes": [
+        "~/.claude.json、~/.claude/ 认证缓存与 macOS Keychain / Windows 凭据管理器里仍留有旧账号标识",
+        "新号沿用了旧封号用过的脏出口 IP 或同一张被拉黑的卡"
+      ],
+      "quick_fixes": [
+        "登新号前按专题清单完整清理本机 3 项残留身份信号（配置文件、认证缓存与系统钥匙串条目）",
+        "同时更换干净独享支持区出口并用 /ip 确认无 DNS/IPv6 泄露"
+      ],
+      "dont_do": "切勿在同一台刚封过号的机器上不做清理就连续上第二个、第三个新号「试运气」。",
+      "chapter": "07",
+      "wiki_href": "/article/wiki-07-tools-cli-proxy#sec-2",
+      "article_href": "/article/error-claude-code-new-account-banned-cleanup",
+      "tool_cta": {
+        "label": "上新号前先做 IP 纯净度体检",
+        "href": "/ip"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "dns-leak-cn-isp",
+      "code": "DNS 泄露返回国内运营商",
+      "raw_messages": [
+        "DNS leak detected (China Telecom / China Unicom / China Mobile)"
+      ],
+      "aliases": [
+        "dns 泄露",
+        "dns leak",
+        "国内运营商",
+        "webrtc 泄露",
+        "旁路由裸奔"
+      ],
+      "http_status": "",
+      "category": "network_region",
+      "products": [
+        "claude",
+        "chatgpt",
+        "gemini"
+      ],
+      "product_label": "Claude / ChatGPT",
+      "severity": "ban",
+      "ban_status": "高危环境隐患 · 直接暴露真实归属地",
+      "featured": false,
+      "short_desc": "分流未接管 DNS 或旁路由重启断连裸奔，直接暴露真实电信/联通 IP",
+      "verdict": "虽然页面未必立刻报错，但 DNS 递归出口或 WebRTC 泄露国内运营商是触发 Claude 秒封与 ChatGPT 降智的头号隐形杀手，必须开号和续费前先清零。",
+      "root_causes": [
+        "代理软件未启用 Fake-IP / 远程加密 DNS，域名解析仍走本地宽带 ISP DNS",
+        "浏览器开启了直连 WebRTC 或系统直连 IPv6，绕过代理暴露本地出口",
+        "软路由/旁路由重启瞬间客户端自动重连发生短时裸奔"
+      ],
+      "quick_fixes": [
+        "打开本站 /ip 一键检测多出口、DNS 递归归属、WebRTC 与 IPv6 泄露项",
+        "在代理工具开启 TUN + Fake-IP（或远程 DoH/DoT），并在本机关闭直连 IPv6"
+      ],
+      "dont_do": "不要只在网页上测一次普通 IP 就关掉，一定要核实 DNS 与 WebRTC 两项均无国内运营商记录。",
+      "chapter": "01",
+      "wiki_href": "/article/wiki-01-network-env#sec-2",
+      "article_href": "/article/chatgpt-claude-ip-purity-dns-webrtc-leak-check",
+      "tool_cta": {
+        "label": "3 分钟一键查 DNS 与 WebRTC 泄露",
+        "href": "/ip"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "chatgpt-client-location-leak",
+      "code": "客户端位置权限暴露国内定位",
+      "raw_messages": [
+        "Location services enabled in ChatGPT client"
+      ],
+      "aliases": [
+        "客户端位置权限",
+        "位置服务",
+        "国内定位",
+        "location leak",
+        "chatgpt 定位"
+      ],
+      "http_status": "",
+      "category": "network_region",
+      "products": [
+        "chatgpt",
+        "codex"
+      ],
+      "product_label": "ChatGPT / Codex",
+      "severity": "quota",
+      "ban_status": "环境隐患 · 易诱发降智与地区风控",
+      "featured": false,
+      "short_desc": "客户端更新后默认开启位置服务，需在设置→数据管理中手动关闭",
+      "verdict": "即使代理出口完美落在美国，ChatGPT 桌面/手机客户端更新后若默认开启了位置服务，系统级 GPS/Wi-Fi 定位仍可能把真实所在地回传给服务端。",
+      "root_causes": [
+        "ChatGPT 桌面端或移动端版本更新后重置/默认打开了定位相关选项",
+        "系统隐私设置里曾对 ChatGPT App 授予定位权限"
+      ],
+      "quick_fixes": [
+        "打开 ChatGPT「设置 → 数据管理（Data controls）」关闭位置相关选项",
+        "在 macOS / iOS / Android 系统隐私设置里，将 ChatGPT App 的定位权限设为「永不」"
+      ],
+      "dont_do": "不要以为挂了全局代理就能掩盖系统级 GPS/Wi-Fi 定位权限。",
+      "chapter": "05",
+      "wiki_href": "/article/wiki-05-account-security#sec-3",
+      "article_href": "/article/error-chatgpt-client-location-leak",
+      "tool_cta": {
+        "label": "做 60 秒账号风控环境自检",
+        "href": "/article"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "chatgpt-app-white-screen-stuck-logo",
+      "code": "手机端 ChatGPT 一直白屏卡 Logo",
+      "raw_messages": [
+        "ChatGPT iOS/Android app stuck on white screen or loading logo"
+      ],
+      "aliases": [
+        "白屏",
+        "卡 logo",
+        "假封号",
+        "app 打不开",
+        "chatgpt 白屏"
+      ],
+      "http_status": "",
+      "category": "auth_login",
+      "products": [
+        "chatgpt"
+      ],
+      "product_label": "ChatGPT App",
+      "severity": "safe",
+      "ban_status": "多为假封号 · 客户端缓存或节点握手异常",
+      "featured": false,
+      "short_desc": "多为客户端缓存或节点握手卡死（假封号），网页版能登即说明账号正常",
+      "verdict": "先别恐慌，这绝大多数是「假封号」——手机 App 本地缓存损坏、代理分流漏掉移动端域名，或节点 TLS/QUIC 握手卡死导致一直转圈白屏。",
+      "root_causes": [
+        "代理规则只放行了网页主域名，漏掉手机 App 依赖的认证/静态资源子域名",
+        "节点 UDP/QUIC 丢包严重或 App 更新后本地缓存状态损坏"
+      ],
+      "quick_fixes": [
+        "第一步用手机或电脑无痕浏览器访问 chatgpt.com 验证：只要网页版能正常对话，账号 100% 没封",
+        "开启代理 TUN/全局支持区模式，卸载重装或清空 ChatGPT App 缓存后重新登录"
+      ],
+      "dont_do": "网页版还没验证就不要去提交封号申诉，也不要急着重新买新号。",
+      "chapter": "04",
+      "wiki_href": "/article/wiki-04-login-access#sec-5",
+      "article_href": "/article/error-chatgpt-app-white-screen-stuck-logo",
+      "tool_cta": {
+        "label": "核对当前 ChatGPT 分流出口",
+        "href": "/ip"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "chatgpt-unable-to-load-conversation",
+      "code": "Unable to load conversation / 无法加载对话",
+      "raw_messages": [
+        "Unable to load conversation",
+        "Error loading conversation history"
+      ],
+      "aliases": [
+        "unable to load conversation",
+        "无法加载对话",
+        "导出历史对话",
+        "抢救聊天记录",
+        "export data"
+      ],
+      "http_status": "",
+      "category": "ban_appeal",
+      "products": [
+        "chatgpt"
+      ],
+      "product_label": "ChatGPT",
+      "severity": "quota",
+      "ban_status": "预警前兆 · 趁会话尚存立刻导出备份",
+      "featured": false,
+      "short_desc": "会话尚存时立即前往 Settings → Data controls → Export data 导出备份",
+      "verdict": "可能是瞬时节点抽风或官方服务波动，但也曾作为账号即将停用前的早期前兆出现。如果刷新后仍异常且还能进设置页，**第一动作是趁还能登录先导出全部历史数据**。",
+      "root_causes": [
+        "代理节点不稳定或浏览器扩展拦截了后端接口请求",
+        "账号处于风控审核边缘态或官方历史会话库短时异常"
+      ],
+      "quick_fixes": [
+        "只要还能打开设置，立刻前往 Settings → Data controls → Export data 申请导出压缩包到邮箱",
+        "换干净支持区节点在无痕窗口复核，确认是前端缓存/节点问题还是服务端账户异常"
+      ],
+      "dont_do": "切忌在还没导出重要历史记录前就先点退出登录（一旦账号被停用就再也进不去导出入口）。",
+      "chapter": "05",
+      "wiki_href": "/article/wiki-05-account-security#sec-4",
+      "article_href": "/article/error-chatgpt-unable-to-load-conversation-export",
+      "tool_cta": {
+        "label": "看数据抢救与防锁死清单",
+        "href": "/article/error-chatgpt-unable-to-load-conversation-export"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "google-ai-ultra-cross-region-not-synced",
+      "code": "非土区账号订土区 Ultra 权益不到账",
+      "raw_messages": [
+        "Google AI Ultra subscribed via Turkey Apple ID not synced to Antigravity"
+      ],
+      "aliases": [
+        "土区 ultra",
+        "非土区账号",
+        "权益不到账",
+        "antigravity 仍显示免费",
+        "跨区订阅不同步"
+      ],
+      "http_status": "",
+      "category": "payment_billing",
+      "products": [
+        "gemini",
+        "antigravity"
+      ],
+      "product_label": "Gemini / Antigravity",
+      "severity": "quota",
+      "ban_status": "非封号 · 账号区与内购区跨区冲突",
+      "featured": false,
+      "short_desc": "Google 账号地区与 Apple 内购区不一致触发限制，Antigravity 仍显示初始套餐",
+      "verdict": "用美区/英区 Google 主号去混搭土耳其区 Apple ID 订阅 Google AI Ultra，极易出现网页看似扣款成功但 Antigravity 一直卡在免费档、权益无法同步的情况。",
+      "root_causes": [
+        "Google 账号归属国、Apple ID 商店区与代理出口三者跨区混搭，触发跨区权益校验拦截"
+      ],
+      "quick_fixes": [
+        "立即核对 App Store 订阅记录并按专题指南申请退款止损，切勿放任次月继续扣费",
+        "保持「Google 账号归属国 + 商店结算国 + 日常代理出口」三区一致，优先选稳定区（如美/日/新）"
+      ],
+      "dont_do": "不要为了省一点汇率差价拿美区主力 Google 号去硬挂低价区 Apple ID 内购。",
+      "chapter": "03",
+      "wiki_href": "/article/wiki-03-payment-subscription#sec-2",
+      "article_href": "/article/error-google-ai-ultra-cross-region-not-synced",
+      "tool_cta": {
+        "label": "对比 Gemini 全球官方区价",
+        "href": "/market/official-prices/gemini"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "claude-400-invalid-signature-thinking-block",
+      "code": "400 Invalid signature in thinking block",
+      "raw_messages": [
+        "API Error: 400 {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"messages.1.content.0: Invalid `signature` in `thinking` block\"}}",
+        "Invalid signature in thinking block"
+      ],
+      "aliases": [
+        "invalid signature in thinking block",
+        "invalid `signature` in `thinking` block",
+        "thinking block signature",
+        "400 thinking block",
+        "claude code 400 thinking",
+        "思考块签名无效"
+      ],
+      "http_status": "400",
+      "category": "relay_cli",
+      "products": [
+        "claude",
+        "claude-code",
+        "relay"
+      ],
+      "product_label": "Claude Code / 中转站",
+      "severity": "safe",
+      "ban_status": "非封号 · Extended Thinking 签名被中转篡改或跨模型混传",
+      "featured": true,
+      "short_desc": "会话中途切模型/切上游池，或中转站清洗/改写了 Anthropic 思考块签名字段，/clear 重开即可脱困",
+      "verdict": "不是账号被封，也不是余额不足。Anthropic 对 Extended Thinking 历史消息的 signature 字段做严格加密校验：中转站路由切换了上游渠道、剥离修改了 thinking 块，或你在同一长会话中途切了模型/协议，都会立刻触发 400。",
+      "root_causes": [
+        "API 中转站在多号池/跨供应商（如官方 API 与 Bedrock/Vertex）间轮询切换，导致上一轮签名在下一轮上游验签失败",
+        "在 Claude Code / Cline / OpenCode 同一会话里中途更换模型或中转站，旧历史里携带不匹配的 thinking signature",
+        "中转网关把 Anthropic Messages 协议转成 OpenAI 格式再转回，中途丢失或破坏了 thinking.signature 字段"
+      ],
+      "quick_fixes": [
+        "立即执行 /clear（或回退到报错前最后一条用户消息）开启干净会话，通常 10 秒恢复",
+        "若使用中转站反复触发，切回原厂原生 Messages 透传分组（关闭跨渠道自动故障转移），或先临时关闭 Extended Thinking 验证",
+        "长期高频写代码建议选用原生 Anthropic 协议透传、不混池且高缓存命中的透明中转站"
+      ],
+      "dont_do": "不要在已损坏的旧会话里反复重试发「继续」，也不要为了 400 签名错误去 /logout 注销账号或换 IP。",
+      "chapter": "07",
+      "wiki_href": "/article/wiki-07-tools-cli-proxy#sec-3",
+      "article_href": "/article/error-claude-400-invalid-signature-thinking-block",
+      "tool_cta": {
+        "label": "看原生协议 Claude Code 中转榜",
+        "href": "/api-transit/claude-code"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "google-play-or-ccseh-21-hdt-01",
+      "code": "OR-CCSEH-21 / OR-HDT-01 / OR-FGEMF-20",
+      "raw_messages": [
+        "Your transaction can't be completed. [OR-CCSEH-21]",
+        "Transaction declined [OR-HDT-01]",
+        "Error code: OR-FGEMF-20"
+      ],
+      "aliases": [
+        "or-ccseh-21",
+        "or-hdt-01",
+        "or-fgemf-20",
+        "transaction can't be completed",
+        "google play 无法完成交易",
+        "谷歌商店支付报错"
+      ],
+      "http_status": "",
+      "category": "payment_billing",
+      "products": [
+        "gemini",
+        "antigravity",
+        "chatgpt",
+        "claude"
+      ],
+      "product_label": "Google Play / Gemini",
+      "severity": "quota",
+      "ban_status": "非封号 · Google 付款资料风控锁死（切忌连刷）",
+      "featured": false,
+      "short_desc": "Google Play 跨区锁卡或付款资料国家与 IP 冲突，需清多国付款资料并静置 24–72h",
+      "verdict": "不是 Google 主号被封，而是 Google Payments 风控拦截了本次扣款。绝大多数触发原因是 pay.google.com 挂了多国付款资料、发卡国与 Play 商店区不一致，或当前代理出口与目标结算区不符。",
+      "root_causes": [
+        "pay.google.com 同时存在多个不同国家的付款资料，或刚跨区改过结算国即刻发起扣款",
+        "发卡行不支持 3DS / 跨区预授权，或当前共享机场 IP 被 Google Payments 判为高危",
+        "被拒一次后连续点多次支付，触发 24–72 小时自动冷却锁（OR-HDT-01 / OR-FGEMF-20）"
+      ],
+      "quick_fixes": [
+        "立即停止重复点支付；登录 pay.google.com → 设置，关闭多余国家付款资料，仅保留与商店区一致的一份",
+        "用 /ip 核对代理出口与目标 Play 商店区完全一致，清空 Play 商店缓存并静置 24–48 小时再试一次",
+        "若持续提示需验证付款资料，按邮件指引提交账单核验，或改走独立美区 App Store 礼品卡内购避开锁区"
+      ],
+      "dont_do": "切忌在弹 OR-CCSEH-21 后连续换 3–4 张卡硬刷，会把临时风控直接升级为永久关闭付款资料。",
+      "chapter": "03",
+      "wiki_href": "/article/wiki-03-payment-subscription#sec-2",
+      "article_href": "/article/error-google-play-or-ccseh-21-hdt-01",
+      "tool_cta": {
+        "label": "对比全球三通道官方区价",
+        "href": "/market/official-prices"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "app-store-purchase-could-not-be-completed",
+      "code": "Your Purchase Could Not Be Completed",
+      "raw_messages": [
+        "Your purchase could not be completed. For assistance, contact iTunes Support.",
+        "您的购买无法完成"
+      ],
+      "aliases": [
+        "your purchase could not be completed",
+        "purchase could not be completed",
+        "contact itunes support",
+        "您的购买无法完成",
+        "购买无法完成",
+        "美区苹果礼品卡买不了"
+      ],
+      "http_status": "",
+      "category": "payment_billing",
+      "products": [
+        "chatgpt",
+        "claude",
+        "gemini"
+      ],
+      "product_label": "App Store 内购",
+      "severity": "quota",
+      "ban_status": "非封号 · App Store 账户交易保护拦截",
+      "featured": false,
+      "short_desc": "美区/外区 Apple ID 礼品卡内购被风控拦截，检查免税州税差与账户养号状态，联系苹果客服放行",
+      "verdict": "不是 AI 账号封禁，也不是礼品卡余额作废。这是 Apple 交易风控暂时冻结了该 Apple ID 的应用内购权限（常见于新号刚充大额礼品卡、账单地址填了有税州导致余额差几毛税费，或使用非正规黑卡）。",
+      "root_causes": [
+        "美区 Apple ID 账单地址填在收消费税的州（如加州/纽约），$20 礼品卡不够付含税价 $21+",
+        "新注册外区 Apple ID 未下载免费 App 养号，首日直接充值 $20–$200 礼品卡订阅 AI 触发防欺诈保护",
+        "同一设备频繁切换多个外区 Apple ID 购买订阅，或兑换了低价渠道的黑卡礼品卡"
+      ],
+      "quick_fixes": [
+        "先核对 Apple ID 账单地址是否改为免税州（俄勒冈 OR / 阿拉斯加 AK / 特拉华 DE / 蒙大拿 MT / 新罕布什尔 NH），确认余额足额",
+        "暂停重复点击购买，通过 Apple 支持 App（getsupport.apple.com）在线文字客服礼貌说明「充值官方礼品卡后无法完成 App 内购，请帮忙核查解除交易限制」",
+        "解除后保持本机原网络登录，先下载 1–2 个免费应用再尝试正常订阅"
+      ],
+      "dont_do": "不要在被拦后立刻换指纹浏览器/多台设备硬登该 Apple ID，也不要继续往被限制的号里追加充值礼品卡。",
+      "chapter": "03",
+      "wiki_href": "/article/wiki-03-payment-subscription#sec-3",
+      "article_href": "/article/error-app-store-purchase-could-not-be-completed",
+      "tool_cta": {
+        "label": "看三通道官价与美区礼品卡攻略",
+        "href": "/market/official-prices"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "google-ai-account-not-eligible",
+      "code": "This account isn't eligible to use Google AI",
+      "raw_messages": [
+        "This account isn't eligible to use Google AI plan",
+        "This account isn't eligible to use Gemini",
+        "Your Google Account isn't eligible for Google One AI"
+      ],
+      "aliases": [
+        "this account isn't eligible",
+        "account isn't eligible",
+        "not eligible for google ai",
+        "google ai 不符合资格",
+        "gemini 账号不符合条件"
+      ],
+      "http_status": "403",
+      "category": "network_region",
+      "products": [
+        "gemini",
+        "antigravity"
+      ],
+      "product_label": "Gemini / Google AI Pro",
+      "severity": "safe",
+      "ban_status": "非封号 · 账号类型 / 年龄 / 归属国资格未满足",
+      "featured": false,
+      "short_desc": "Workspace 企业/教育号、未成年年龄设置、家庭组冲突或账号归属国不在支持列表",
+      "verdict": "不是账号被封，而是当前 Google 账号在以下 5 项准入条件中至少有一项不达标：个人 Gmail 账号类型、年龄 ≥ 18 岁、账号归属国在支持区、未受限于现有 Google One 家庭组，以及代理出口位于支持区。",
+      "root_causes": [
+        "使用了公司/学校管理的 Google Workspace 账号（管理员未开放个人 Google AI 计划）",
+        "Google 账号归属地区（policies.google.com/terms）仍锁在中国区，或出生年份未通过 18+ 校验",
+        "当前已加入他人 Google One 家庭组或绑了旧版运营商代扣套餐，与个人 AI Pro/Ultra 订阅互斥"
+      ],
+      "quick_fixes": [
+        "先确认使用普通个人 @gmail.com 账号，在 myaccount.google.com 核实生日已满 18 周岁",
+        "打开 policies.google.com/terms 确认关联国家为支持区（如美国/日本/新加坡），否则提交官方改区表单",
+        "检查 one.google.com 是否挂在他人家庭组下；并用 /ip 核对出口与目标地区一致后再刷新订阅页"
+      ],
+      "dont_do": "不要把普通地区改错成「通讯地址」就以为改区成功，也不要拿未满 18 岁或受管企业号反复硬冲付费页。",
+      "chapter": "02",
+      "wiki_href": "/article/wiki-02-register-region-kyc#sec-1",
+      "article_href": "/article/error-google-ai-account-not-eligible",
+      "tool_cta": {
+        "label": "测本机 Google 出口与地区",
+        "href": "/ip"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "chatgpt-workspace-deactivated",
+      "code": "Your workspace has been deactivated",
+      "raw_messages": [
+        "Your workspace has been deactivated",
+        "You can no longer access this workspace",
+        "/workspace/deactivated"
+      ],
+      "aliases": [
+        "your workspace has been deactivated",
+        "workspace has been deactivated",
+        "workspace/deactivated",
+        "team 工作区被停用",
+        "business 工作区被封",
+        "chatgpt 白屏退不出来"
+      ],
+      "http_status": "403",
+      "category": "ban_appeal",
+      "products": [
+        "chatgpt",
+        "codex"
+      ],
+      "product_label": "ChatGPT Business (原 Team) / Codex",
+      "severity": "ban",
+      "ban_status": "工作区停用 · 个人账号通常未封但易被白屏锁住",
+      "featured": true,
+      "short_desc": "低价 Team/Business 拼车工作区翻车停用导致登录白屏卡死，区分个人号存亡与 Codex 解绑脱困",
+      "verdict": "先别以为个人 ChatGPT 账号全没了！这条报错表示你加入的 ChatGPT Business（原 Team）工作区因车头拒付、黑卡或试用套利被 OpenAI 封禁，但**你的个人 Personal 空间大多仍完好**，只是网页/CLI 默认重定向到失效工作区造成白屏死循环。",
+      "root_causes": [
+        "加入了低价拼车、0 元/1 美元试用套利或黑卡开通的 ChatGPT Team / Business 工作区，车头触发批量清算",
+        "浏览器 Cookie 与 Codex 本地配置仍默认绑定已停用的 workspace_id，导致每次打开直接落进 /workspace/deactivated"
+      ],
+      "quick_fixes": [
+        "彻底清理 chatgpt.com 的 Cookie/站点数据后在无痕窗口重新登录，在弹窗或左下角立即切回 Personal 个人空间",
+        "Codex CLI 用户先执行 codex logout 并检查 ~/.codex/ 清理残留的 workspace/org 绑定，再重新走个人空间 OAuth 登录",
+        "工作区内对话通常无法导出，后续主力资料务必留在自己可控的 Personal 账号并定期导出备份"
+      ],
+      "dont_do": "不要急着立刻删除个人账号或买下一个 10 元拼车 Business 座位（连坐概率极高且工作区数据不可迁移）。",
+      "chapter": "08",
+      "wiki_href": "/article/wiki-08-multi-device-sharing#sec-3",
+      "article_href": "/article/error-chatgpt-workspace-deactivated",
+      "tool_cta": {
+        "label": "对比 ChatGPT 个人版与 Business 真实成本",
+        "href": "/market/brands/chatgpt"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "stripe-unable-to-authenticate-payment-method",
+      "code": "We are unable to authenticate your payment method",
+      "raw_messages": [
+        "We are unable to authenticate your payment method. Please choose a different payment method and try again.",
+        "Stripe 3DS authentication failed"
+      ],
+      "aliases": [
+        "we are unable to authenticate your payment method",
+        "unable to authenticate your payment method",
+        "authenticate your payment method",
+        "无法验证您的付款方式",
+        "stripe 3ds 失败",
+        "绑卡验证失败"
+      ],
+      "http_status": "402",
+      "category": "payment_billing",
+      "products": [
+        "chatgpt",
+        "claude"
+      ],
+      "product_label": "ChatGPT / Claude (Stripe)",
+      "severity": "quota",
+      "ban_status": "非封号 · Stripe 3DS 挑战或 Radar 风险拦截",
+      "featured": false,
+      "short_desc": "Stripe 3DS 验证弹窗被拦截、无痕/插件阻断校验脚本，或发卡行/代理 IP 命中 Radar 高分",
+      "verdict": "与普通余额不足拒付不同，这条明确表示卡段在 Stripe 3D Secure（3DS）身份验证或 Stripe Radar 环境校验阶段被挡下，常见于浏览器拦截了 3DS 弹窗、不支持 3DS 的虚拟卡，或共享脏 IP 触发静默拒验。",
+      "root_causes": [
+        "广告拦截插件 / 隐私浏览器阻止了发卡行 3DS 校验 iframe 或弹窗加载",
+        "所用虚拟卡段不支持 3DS 短信/App 验证，或发卡国与中国大陆/港澳 BIN 一样被 OpenAI/Anthropic 拒收",
+        "共享机场出口 IP 滥用分高，且账单地址邮编与免税州格式不规范，被 Stripe Radar 静默拒绝"
+      ],
+      "quick_fixes": [
+        "最多重试 1 次：关闭拦截插件、用 /ip 确认干净支持区出口、核对账单地址与发卡行预留一致，观察是否弹出 3DS 认证框",
+        "若确认卡段不支持 3DS 或已被 Stripe 拉黑，立刻停手不要连刷，改用美区 Apple ID 官方礼品卡在 iOS 内购（绕开网页 Stripe）",
+        "API 开发者若无合规海外实体卡，可在中转站对比页查看支持透明倍率与高缓存的按量渠道"
+      ],
+      "dont_do": "切忌在报 unable to authenticate 后 10 分钟内连续换卡或连点十次付款（极易把正常 AI 账号一起连坐风控）。",
+      "chapter": "03",
+      "wiki_href": "/article/wiki-03-payment-subscription#sec-1",
+      "article_href": "/article/error-stripe-unable-to-authenticate-payment-method",
+      "tool_cta": {
+        "label": "测本机出口纯净度再试支付",
+        "href": "/ip"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "claude-unavailable-in-your-region",
+      "code": "App unavailable in your region / Claude isn't available",
+      "raw_messages": [
+        "App unavailable in your region",
+        "Unfortunately, Claude is only available in certain regions right now",
+        "Claude is unavailable in your region"
+      ],
+      "aliases": [
+        "app unavailable in your region",
+        "claude is unavailable in your region",
+        "claude isn't available",
+        "only available in certain regions",
+        "claude 地区不可用",
+        "claude code 地区不支持"
+      ],
+      "http_status": "403",
+      "category": "network_region",
+      "products": [
+        "claude",
+        "claude-code"
+      ],
+      "product_label": "Claude / Claude Code",
+      "severity": "safe",
+      "ban_status": "非封号 · 出口 IP / IPv6 / 子进程落入受限地区",
+      "featured": false,
+      "short_desc": "Claude 网页、App 或 CLI 检测到香港/大陆/受限区出口，或 IPv6/DNS 旁路漏出真实来源",
+      "verdict": "不是账号被封！这是 Anthropic 地理围栏在前端或网关层直接拦下了当前请求，最常见的原因是代理选了香港节点、IPv6 走了国内直连（Happy Eyeballs 抢先连接），或终端未开 TUN 导致 Claude Code 绕过代理。",
+      "root_causes": [
+        "代理出口位于香港、澳门或中国大陆等 Anthropic 非支持地区（即便节点标称「美区/解锁」实际底层转发绕经香港）",
+        "双栈网络下 IPv4 走了美日代理，但 IPv6 仍走国内运营商直连，Anthropic 优先收到了 IPv6 请求",
+        "分流规则漏掉 s-cdn.anthropic.com / api.anthropic.com / claude.ai，或 Claude Code 终端子进程未吃系统代理"
+      ],
+      "quick_fixes": [
+        "立刻用本站 /ip 实测「Claude 出口」「IPv6 出口」与「DNS 归属」，确认全部落在美国/日本/新加坡等支持区且无国内泄露",
+        "关闭本机直连 IPv6，在代理客户端开启 TUN 模式，并将 anthropic.com / claude.ai 全部域名指向同一条固定独享支持区节点",
+        "清理浏览器 claude.ai 站点 Cookie 后无痕重新打开；CLI 端核对未残留旧代理变量后重跑"
+      ],
+      "dont_do": "不要在未关 IPv6 和未核实 DNS 泄露的情况下盲目反复重登 Claude，多次受限区信号叠加会大幅抬高封号风险。",
+      "chapter": "01",
+      "wiki_href": "/article/wiki-01-network-env#sec-1",
+      "article_href": "/article/error-claude-unavailable-in-your-region",
+      "tool_cta": {
+        "label": "5 秒实测本机 Claude 真实出口",
+        "href": "/ip"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "chatgpt-unusual-activity-detected",
+      "code": "Unusual activity has been detected from your device",
+      "raw_messages": [
+        "Unusual activity has been detected from your device. Try again later.",
+        "We have detected suspicious behavior from phone numbers similar to yours"
+      ],
+      "aliases": [
+        "unusual activity has been detected",
+        "unusual activity from your device",
+        "检测到异常活动",
+        "chatgpt 异常活动",
+        "设备异常活动"
+      ],
+      "http_status": "403",
+      "category": "network_region",
+      "products": [
+        "chatgpt",
+        "codex"
+      ],
+      "product_label": "ChatGPT / Codex",
+      "severity": "quota",
+      "ban_status": "多为假封号 · 脏 IP / 浏览器指纹 / 扩展触发软拦截",
+      "featured": false,
+      "short_desc": "共享脏 IP、高频切换节点、浏览器魔改扩展或 PoW 校验失败触发临时软拦截，并非永久封号",
+      "verdict": "90% 情况下不是永久封号，而是 OpenAI 前端设备指纹 + 出口 IP 风险评分联合触发的软拦截（通常换一条干净独享节点 + 原生无痕浏览器即可立即恢复对话）。",
+      "root_causes": [
+        "当前共享机场出口被大量脚本/爬虫轮刷，IP 滥用分飙升导致设备环境被连坐标红",
+        "浏览器安装了自动化插件、修改 Canvas/UA 的指纹扩展，或代理频繁在多个国家间秒切",
+        "同一账号存在陌生活跃会话或多人共享同一 Cookie 并发提问"
+      ],
+      "quick_fixes": [
+        "打开 /ip 核对当前出口纯净度，切换到独享或低滥用评分的固定支持区节点",
+        "使用未装扩展的标准 Chrome/Safari 无痕窗口重新登录 chatgpt.com 验证是否恢复",
+        "恢复后进入 Settings → Security 核对并清退陌生活跃会话，开启 TOTP 2FA"
+      ],
+      "dont_do": "不要在触发异常活动提示期间连续刷新发送几十次提问，或用脚本自动重试绕过校验。",
+      "chapter": "01",
+      "wiki_href": "/article/wiki-01-network-env#sec-1",
+      "article_href": "/article/error-chatgpt-unusual-activity-detected",
+      "tool_cta": {
+        "label": "一键测当前节点 IP 纯净度",
+        "href": "/ip"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "cursor-connection-failed-disable-http2",
+      "code": "Connection failed / sslv3 alert handshake failure (Cursor HTTP/2)",
+      "raw_messages": [
+        "Connection failed. If the problem persists, please check your internet connection or VPN",
+        "sslv3 alert handshake failure",
+        "ERR_HTTP2_PROTOCOL_ERROR"
+      ],
+      "aliases": [
+        "connection failed",
+        "disablehttp2",
+        "disable http2",
+        "sslv3 alert handshake failure",
+        "err_http2_protocol_error",
+        "cursor 连接失败",
+        "cursor 关 http2"
+      ],
+      "http_status": "",
+      "category": "relay_cli",
+      "products": [
+        "claude",
+        "chatgpt",
+        "relay"
+      ],
+      "product_label": "Cursor / IDE 代理",
+      "severity": "safe",
+      "ban_status": "非封号 · HTTP/2 长连接与代理/中转网关兼容性故障",
+      "featured": false,
+      "short_desc": "Cursor 默认走 HTTP/2 遇透明代理或部分中转网关握手失败，设置中开启 Disable HTTP/2 即可秒修",
+      "verdict": "完全不是账号封禁，也不是额度用完。Cursor 客户端默认通过 HTTP/2 多路复用连上游，在开启本地代理、公司 TLS 审计或接入第三方 API 中转站时极易发生 ALPN/TLS 握手失败，在设置里降级为 HTTP/1.1 通常 10 秒立解。",
+      "root_causes": [
+        "本地代理软件、软路由 MITM 或中转站反向代理对 HTTP/2 长流式双向帧支持不完整",
+        "网络链路丢包或启用了代理分流但漏放了 Cursor 推理接口域名，引发 sslv3 alert handshake failure"
+      ],
+      "quick_fixes": [
+        "打开 Cursor Settings → 搜索 HTTP/2 → 勾选「Disable HTTP/2」（或在 settings.json 写入 \"cursor.general.disableHttp2\": true），重启 Cursor",
+        "打开代理客户端 TUN 模式，用 /ip 核对直连/代理出口无 DNS 与地区错配",
+        "若使用自定义 API Base URL / 中转站，核对中转站是否支持标准流式协议及正确路径后缀"
+      ],
+      "dont_do": "不要一看到 Connection failed 就卸载重装 Cursor 或频繁退出重新绑定会员账号。",
+      "chapter": "07",
+      "wiki_href": "/article/wiki-07-tools-cli-proxy#sec-1",
+      "article_href": "/article/error-cursor-connection-failed-disable-http2",
+      "tool_cta": {
+        "label": "测本机代理出口与 Cursor 中转站",
+        "href": "/api-transit/cursor"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "claude-code-oauth-organization-disabled",
+      "code": "Your organization has been disabled / OAuth subscription disabled",
+      "raw_messages": [
+        "Your organization has been disabled",
+        "Your organization has disabled Claude subscription access",
+        "OAuth error: organization disabled"
+      ],
+      "aliases": [
+        "your organization has been disabled",
+        "organization has disabled claude subscription access",
+        "organization disabled",
+        "claude code 组织被禁用",
+        "claude oauth 组织停用"
+      ],
+      "http_status": "403",
+      "category": "ban_appeal",
+      "products": [
+        "claude-code",
+        "claude"
+      ],
+      "product_label": "Claude Code",
+      "severity": "ban",
+      "ban_status": "分场景 · 管理员策略禁连或组织账号被封禁",
+      "featured": false,
+      "short_desc": "Claude Code OAuth 登录时提示组织已停用或禁用订阅接入，需区分团队管理员策略与组织封禁",
+      "verdict": "需分两种情况：若你是 Team/Enterprise 成员且网页端 claude.ai 仍能正常聊天，说明组织管理员关闭了第三方/CLI OAuth 订阅访问；若网页端与 Console 同步无法进入，则属于该组织或个人默认组织已被 Anthropic 风控停用。",
+      "root_causes": [
+        "所在 Claude Team / Enterprise 组织管理员在后台禁用了 Claude Code OAuth 或未分配对应席位",
+        "个人号默认组织因出口泄露、支付异常或接入反代被 Anthropic 停用，本地 CLI 缓存尚未刷新",
+        "账号下同时存在旧失效组织和正常个人组织，OAuth 回调误选了已停用组织"
+      ],
+      "quick_fixes": [
+        "第一时间在干净支持区节点下用无痕浏览器登录 claude.ai 与 console.anthropic.com，确认究竟是策略受限还是账号被封",
+        "若网页端正常但 CLI 报错，确认团队管理员已开启 Claude Code 权限，或在 CLI 执行 /logout 后重新 /login 选择正确组织",
+        "若确认个人组织已被封禁，按第 09 章流程评估申诉，并在换新号前彻底清理本机 Claude Code 残留缓存"
+      ],
+      "dont_do": "不要在未验证网页端状态、也未清理本地凭据缓存的情况下反复用同一终端狂登新号。",
+      "chapter": "09",
+      "wiki_href": "/article/wiki-09-suspension-appeal#sec-3",
+      "article_href": "/article/error-claude-code-oauth-organization-disabled",
+      "tool_cta": {
+        "label": "测当前 Claude 出口与泄露",
+        "href": "/ip"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "claude-code-oauth-invalid-code-keychain",
+      "code": "OAuth error: Invalid code / macOS Keychain 凭证不可写",
+      "raw_messages": [
+        "OAuth error: Invalid code",
+        "Failed to store credentials in macOS Keychain",
+        "security: SecKeychainItemCreateFromContent: User interaction is not allowed"
+      ],
+      "aliases": [
+        "oauth error: invalid code",
+        "invalid code",
+        "keychain",
+        "user interaction is not allowed",
+        "claude code 登录失败",
+        "claude code 钥匙串"
+      ],
+      "http_status": "401",
+      "category": "relay_cli",
+      "products": [
+        "claude-code",
+        "claude"
+      ],
+      "product_label": "Claude Code",
+      "severity": "safe",
+      "ban_status": "非封号 · OAuth 回调超时、代理不一致或系统钥匙串锁定",
+      "featured": false,
+      "short_desc": "SSH/无头终端钥匙串锁定、浏览器与终端代理出口不一致，或粘贴授权码超时失效",
+      "verdict": "完全不是账号问题，属于本机 OAuth 回调或凭证持久化故障。最常见于 SSH 远程连接 Mac 时 macOS 钥匙串处于锁定态（User interaction is not allowed），或浏览器和终端走了两条不同出口导致 state/code 失效。",
+      "root_causes": [
+        "通过 SSH / tmux / 后台终端运行 claude login，macOS 登录钥匙串未解锁导致写入凭证失败",
+        "浏览器打开授权页的出口与终端向 Anthropic 兑换 token 的出口不一致，或粘贴授权码超过有效期/带多余空格",
+        "本机 ~/.claude/ 旧凭证损坏或系统时间偏差超过数分钟"
+      ],
+      "quick_fixes": [
+        "macOS SSH 场景先执行 security unlock-keychain ~/Library/Keychains/login.keychain-db 解锁钥匙串，再执行 /login",
+        "确保浏览器和终端走同一支持区出口（开启 TUN），同步系统时间后重新跑一次 /logout → /login 并在 1 分钟内完成授权",
+        "多设备远控本机 Claude Code 推荐用 Ping4U 客户端加密直连本机终端，无需跨机重复 OAuth 折腾钥匙串"
+      ],
+      "dont_do": "不要把授权码重复粘贴提交多次（一次性 code 提交即作废），也不要随意给 ~/.claude 赋予 777 权限。",
+      "chapter": "07",
+      "wiki_href": "/article/wiki-07-tools-cli-proxy#sec-2",
+      "article_href": "/article/error-claude-code-oauth-invalid-code-keychain",
+      "tool_cta": {
+        "label": "了解 Ping4U 跨端远控本机 Agent",
+        "href": "/ping4u/"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "antigravity-agent-terminated",
+      "code": "Agent Terminated due to error (Trajectory ID)",
+      "raw_messages": [
+        "Agent Terminated due to error",
+        "Trajectory ID",
+        "Agent execution terminated unexpectedly"
+      ],
+      "aliases": [
+        "agent terminated due to error",
+        "agent terminated",
+        "trajectory id",
+        "antigravity agent terminated",
+        "antigravity 报错终止"
+      ],
+      "http_status": "",
+      "category": "relay_cli",
+      "products": [
+        "antigravity",
+        "gemini"
+      ],
+      "product_label": "Google Antigravity",
+      "severity": "safe",
+      "ban_status": "非封号 · 子进程代理断流、上下文超限或旧版缓存异常",
+      "featured": false,
+      "short_desc": "Antigravity 执行中途抛出 Agent Terminated，多为 language_server 未走 TUN、长会话超限或上游瞬时抖动",
+      "verdict": "绝大多数情况下不是封号（只要你能正常新建对话并看到额度）。这是 Antigravity Agent 执行链路中断的通用兜底报错，常见诱因是后台 language_server 子进程没吃代理、单条 Trajectory 上下文过长，或遇到服务端瞬时波动。",
+      "root_causes": [
+        "代理仅设置了系统 HTTP 代理而未开 TUN 模式，Antigravity 底层子进程直连超时中断",
+        "单一会话连续执行数十步工具调用后上下文膨胀或工具输出过大，触发推理/序列化中断",
+        "使用了已知存在缓存缺陷的旧版本客户端，或同一瞬间触发了 429 配额/并发抖动"
+      ],
+      "quick_fixes": [
+        "开启代理客户端 TUN 模式并用 /ip 确认支持区出口稳定无丢包，重启 Antigravity 验证",
+        "升级至最新稳定版客户端，新建干净对话并把大需求拆成明确子任务（避免一条 Trajectory 塞入整仓扫描日志）",
+        "若同时出现无法新建会话或提示 This service has been disabled，再按单产品禁用指引核查与申诉"
+      ],
+      "dont_do": "不要看到 Trajectory ID 报错就立刻注销换多个 Google 号在同一台电脑上轮番试探。",
+      "chapter": "07",
+      "wiki_href": "/article/wiki-07-tools-cli-proxy#sec-1",
+      "article_href": "/article/error-antigravity-agent-terminated",
+      "tool_cta": {
+        "label": "测本机代理与分流连通性",
+        "href": "/ip"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "stream-disconnected-timeout",
+      "code": "stream disconnected before completion / ETIMEDOUT / ECONNRESET",
+      "raw_messages": [
+        "stream disconnected before completion",
+        "Error: stream timeout / read ECONNRESET",
+        "TypeError: fetch failed (ETIMEDOUT)"
+      ],
+      "aliases": [
+        "stream disconnected before completion",
+        "stream disconnected",
+        "stream timeout",
+        "econnreset",
+        "etimedout",
+        "fetch failed",
+        "流式响应断开",
+        "输出中断"
+      ],
+      "http_status": "",
+      "category": "relay_cli",
+      "products": [
+        "codex",
+        "claude-code",
+        "chatgpt",
+        "claude",
+        "relay"
+      ],
+      "product_label": "Codex / Claude Code / 中转站",
+      "severity": "safe",
+      "ban_status": "非封号 · 长连接 SSE 流式传输中途中断",
+      "featured": false,
+      "short_desc": "长思考等待首字超时、代理节点丢包重置连接，或中转站 Nginx/CDN 读取超时掐断 SSE 流",
+      "verdict": "不是账号封禁，也不是模型报错。SSE 流式连接在模型长推理思考阶段长达数十秒没有下发字节时，极易被弱网代理、运营商 NAT 超时或中转站前端默认的 60 秒 read_timeout 强行掐断。",
+      "root_causes": [
+        "高 reasoning / extended thinking 模式下首字延迟超过 45–60 秒，命中中转站或代理空闲断连阈值",
+        "当前代理节点晚高峰丢包、切换节点或 Wi-Fi 瞬断引发 TCP ECONNRESET",
+        "走第三方中转站时上游长连接保活配置不当，在长代码生成半途主动断流"
+      ],
+      "quick_fixes": [
+        "先用 /ip 与本机浏览器测速排查当前节点是否高丢包/跨洲绕路，切换低延迟稳定节点并开启 TUN",
+        "在 Codex / Claude Code 中适当拆分单次超大任务或调低单轮 reasoning 强度，减少超长无首字等待",
+        "若直连稳定仅中转站反复中途断流，建议更换支持稳定长流式透传的透明中转站分组"
+      ],
+      "dont_do": "不要在连续断流后不停发「继续写完」而不检查网络——半截上下文叠加重试会成倍消耗 Token。",
+      "chapter": "07",
+      "wiki_href": "/article/wiki-07-tools-cli-proxy#sec-3",
+      "article_href": "/article/error-stream-disconnected-timeout",
+      "tool_cta": {
+        "label": "本机测速对比低延迟中转站",
+        "href": "/api-transit"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "claude-there-was-an-error-logging-you-in",
+      "code": "There was an error logging you in",
+      "raw_messages": [
+        "There was an error logging you in",
+        "Something went wrong while logging you in. Please try again."
+      ],
+      "aliases": [
+        "there was an error logging you in",
+        "error logging you in",
+        "claude 登录报错",
+        "claude 登录循环",
+        "claude 登不进去"
+      ],
+      "http_status": "403",
+      "category": "auth_login",
+      "products": [
+        "claude",
+        "claude-code"
+      ],
+      "product_label": "Claude",
+      "severity": "quota",
+      "ban_status": "分场景 · 浏览器缓存/脏 IP 拦截或登录前风控拒入",
+      "featured": false,
+      "short_desc": "Claude 网页端邮件魔链或 Google 快捷登录循环失败，先排 Cookie/扩展/脏 IP，再核对是否已被停用",
+      "verdict": "先按「环境故障」排查，不要第一时间认定封号。约六成案例来自共享脏 IP 触发 Cloudflare/登录风控、浏览器第三方 Cookie 拦截，或邮箱魔链在另一出口/另一浏览器打开导致会话不匹配。",
+      "root_causes": [
+        "共享机场节点被 Anthropic 登录风控静默拦截，或发魔链与点魔链走了两个不同地区出口",
+        "浏览器屏蔽了第三方 Cookie、启用了强隐私拦截扩展，或残留旧失效会话 Cookie",
+        "账号处于新注风控拦截或已停用状态，但登录页仅返回模糊通用提示"
+      ],
+      "quick_fixes": [
+        "用 /ip 确认干净支持区出口且无 DNS/IPv6 泄露；全程在同一无痕浏览器窗口发起登录并在同一窗口打开邮件验证码/魔链",
+        "暂时关闭广告拦截与指纹插件，清理 claude.ai 与 anthropic.com Cookie 后重试一次",
+        "检查邮箱是否已收到 Anthropic Account Disabled 通知；若收到则转走第 09 章申诉，勿反复硬撞登录"
+      ],
+      "dont_do": "不要在手机 Wi-Fi 邮箱点开电脑端申请的登录魔链，跨设备跨 IP 点链极易触发异常登录拦截。",
+      "chapter": "04",
+      "wiki_href": "/article/wiki-04-login-access#sec-4",
+      "article_href": "/article/error-claude-there-was-an-error-logging-you-in",
+      "tool_cta": {
+        "label": "登录前先测 Claude 出口纯净度",
+        "href": "/ip"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "relay-402-insufficient-balance-token-quota",
+      "code": "402 insufficient_balance / insufficient_user_quota",
+      "raw_messages": [
+        "402 Payment Required: insufficient_balance",
+        "insufficient_user_quota: token quota is not enough",
+        "该令牌额度已用尽"
+      ],
+      "aliases": [
+        "402 insufficient_balance",
+        "insufficient_user_quota",
+        "token quota is not enough",
+        "402 payment required",
+        "令牌额度不足",
+        "有余额却报余额不足"
+      ],
+      "http_status": "402",
+      "category": "relay_cli",
+      "products": [
+        "relay",
+        "claude-code",
+        "codex"
+      ],
+      "product_label": "API 中转站",
+      "severity": "quota",
+      "ban_status": "非封号 · 单枚令牌额度封顶、预扣倍率门槛或分组池枯竭",
+      "featured": false,
+      "short_desc": "中转站账户总余额明明还有钱却报 402/额度不足，排查单 Key 限额、长上下文预扣与分组倍率",
+      "verdict": "不是封号，也未必是站长吞余额。New API / Sub2API 等中转网关在账户总余额之外，还存在「单枚令牌（API Key）独立额度」「请求预扣费门槛」和「指定分组余额」三层检查，任意一层不足都会返回 402 或 insufficient_user_quota。",
+      "root_causes": [
+        "创建 API Key 时勾选了有限额度（未设为无限额度），单 Key 额度已耗尽但账户总余额仍有剩余",
+        "开启超大 max_tokens 或高倍率旗舰模型分组时，网关按最大输出预检余额超过当前剩余金额",
+        "所用分组绑定的上游渠道池余额归零，网关将上游 402/余额错误直接透传给了客户端"
+      ],
+      "quick_fixes": [
+        "登录中转站后台「令牌管理」，核对当前 Key 的剩余额度与允许分组，调高额度或勾选按账户余额扣费",
+        "检查客户端是否设置了过大的 max_tokens，或在低余额时先切标准倍率模型测试小请求",
+        "若确认自身总余额与令牌额度均充足仍报 402，属于站内上游池耗尽，联系站长补池或切透明稳定中转"
+      ],
+      "dont_do": "在没核实中转站上游是否跑路或欠费前，不要盲目继续大额加充。",
+      "chapter": "07",
+      "wiki_href": "/article/wiki-07-tools-cli-proxy#sec-3",
+      "article_href": "/article/error-relay-402-insufficient-balance-token-quota",
+      "tool_cta": {
+        "label": "对比透明口径 API 中转站",
+        "href": "/api-transit"
+      },
+      "verified_at": "2026-12-24"
+    },
+    {
+      "id": "apple-id-cannot-be-created-at-this-time",
+      "code": "Your account cannot be created at this time",
+      "raw_messages": [
+        "Your account cannot be created at this time.",
+        "此时无法创建你的账户"
+      ],
+      "aliases": [
+        "your account cannot be created at this time",
+        "account cannot be created at this time",
+        "此时无法创建你的账户",
+        "美区 apple id 注册不了",
+        "注册美区苹果账号失败"
+      ],
+      "http_status": "",
+      "category": "auth_login",
+      "products": [
+        "chatgpt",
+        "claude",
+        "gemini"
+      ],
+      "product_label": "Apple ID / App Store",
+      "severity": "safe",
+      "ban_status": "非封号 · Apple 注册环境/邮箱/手机号频控拦截",
+      "featured": false,
+      "short_desc": "注册美区/外区 Apple ID 网页被拦截，多为脏代理、高风险邮箱或手机号绑定超限，可走实操绕过路径",
+      "verdict": "不是设备拉黑，而是 Apple 网页注册接口对当前代理 IP、邮箱域名或手机号触发了防批量注册拦截。实测改用国内常规网络注册干净国区号再正规改区，或通过 Apple 设备设置端 + 干净独立邮箱注册成功率远高于网页端直注。",
+      "root_causes": [
+        "挂着共享机场代理在 account.apple.com 网页端直接填写美国地区注册，出口 IP 已被 Apple 标记高频起号",
+        "使用了临时接码邮箱、已绑定过多 Apple ID 的手机号，或短时间连续提交失败触发冷却"
+      ],
+      "quick_fixes": [
+        "优先采用低风控路径：关闭代理在原生环境用全新主流邮箱（如自用 Gmail/Outlook/iCloud）注册，再在 App Store 规范切换到美区免税州地址",
+        "若必须在海外节点直注，先用 /ip 确认干净非万人机场出口，优先在 iPhone/iPad 系统端或 Apple Music/TV 客户端完成注册，避免浏览器指纹异常",
+        "注册成功后切勿首日立刻大额冲卡，先下几个免费 App 正常养号再充值正规美区礼品卡订阅"
+      ],
+      "dont_do": "切忌买几块钱的成品外区 Apple ID 并在主用 iPhone 的 iCloud 系统设置里登录（极易遭遇锁机勒索）。",
+      "chapter": "03",
+      "wiki_href": "/article/wiki-03-payment-subscription#sec-3",
+      "article_href": "/article/error-apple-id-cannot-be-created-at-this-time",
+      "tool_cta": {
+        "label": "看三通道官方订阅区价对比",
+        "href": "/market/official-prices"
+      },
+      "verified_at": "2026-12-24"
+    }
+  ]
+}

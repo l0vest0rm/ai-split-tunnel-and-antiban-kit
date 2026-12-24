@@ -1,0 +1,9 @@
+# Ping4U AI Billing & Challenge Strict Rules (Surge / Shadowrocket / Loon / Mihomo format: text)
+# Tier: ai-billing-strict (enable ONLY during card binding, checkout, or ban appeal)
+# 配完规则后验证 IPv6 抢跑与多路出口一致性：https://ping4u.cc/ip
+
+DOMAIN-SUFFIX,stripe.com
+DOMAIN-SUFFIX,stripe.network
+DOMAIN-SUFFIX,arkoselabs.com
+DOMAIN-SUFFIX,funcaptcha.com
+DOMAIN-SUFFIX,challenges.cloudflare.com

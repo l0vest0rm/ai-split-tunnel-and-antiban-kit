@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "rules": [
+    {
+      "domain_suffix": [
+        "anthropic.com",
+        "claude.ai",
+        "claude.com",
+        "claudeusercontent.com",
+        "openai.com",
+        "chatgpt.com",
+        "chatgpt.livekit.cloud",
+        "sora.com",
+        "oaistatic.com",
+        "oaiusercontent.com",
+        "gemini.google.com",
+        "aistudio.google.com",
+        "generativelanguage.googleapis.com",
+        "alkalimakersuite-pa.clients6.google.com",
+        "aisandbox-pa.googleapis.com",
+        "proactivebackend-pa.googleapis.com",
+        "antigravity.google",
+        "notebooklm.google.com",
+        "notebooklm.google",
+        "jules.google.com",
+        "labs.google",
+        "grok.com",
+        "x.ai",
+        "cursor.sh",
+        "cursor.com",
+        "cursor-cdn.com"
+      ]
+    }
+  ]
+}

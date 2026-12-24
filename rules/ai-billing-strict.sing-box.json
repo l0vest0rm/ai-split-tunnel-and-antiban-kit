@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "rules": [
+    {
+      "domain_suffix": [
+        "stripe.com",
+        "stripe.network",
+        "arkoselabs.com",
+        "funcaptcha.com",
+        "challenges.cloudflare.com"
+      ]
+    }
+  ]
+}
