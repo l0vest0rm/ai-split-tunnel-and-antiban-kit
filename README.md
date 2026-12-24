@@ -24,7 +24,7 @@ rule-providers:
     behavior: classical
     format: yaml
     path: ./ruleset/ping4u-ai-core.yaml
-    url: https://raw.githubusercontent.com/<OWNER>/ai-split-tunnel-and-antiban-kit/main/rules/ai-core.yaml
+    url: https://raw.githubusercontent.com/l0vest0rm/ai-split-tunnel-and-antiban-kit/main/rules/ai-core.yaml
     interval: 86400
 
   # 仅在绑卡、付款或过人机验证时临时启用
@@ -33,7 +33,7 @@ rule-providers:
     behavior: classical
     format: yaml
     path: ./ruleset/ping4u-ai-billing-strict.yaml
-    url: https://raw.githubusercontent.com/<OWNER>/ai-split-tunnel-and-antiban-kit/main/rules/ai-billing-strict.yaml
+    url: https://raw.githubusercontent.com/l0vest0rm/ai-split-tunnel-and-antiban-kit/main/rules/ai-billing-strict.yaml
     interval: 86400
 
 rules:
@@ -47,9 +47,9 @@ rules:
 
 ```ini
 [Rule]
-RULE-SET,https://raw.githubusercontent.com/<OWNER>/ai-split-tunnel-and-antiban-kit/main/rules/ai-core.list,AI-US-STATIC
+RULE-SET,https://raw.githubusercontent.com/l0vest0rm/ai-split-tunnel-and-antiban-kit/main/rules/ai-core.list,AI-US-STATIC
 # 仅绑卡/结账/申诉时取消注释：
-# RULE-SET,https://raw.githubusercontent.com/<OWNER>/ai-split-tunnel-and-antiban-kit/main/rules/ai-billing-strict.list,AI-US-STATIC
+# RULE-SET,https://raw.githubusercontent.com/l0vest0rm/ai-split-tunnel-and-antiban-kit/main/rules/ai-billing-strict.list,AI-US-STATIC
 ```
 
 ### 3. Sing-box（`rule_set` v2 源码格式）
@@ -62,7 +62,7 @@ RULE-SET,https://raw.githubusercontent.com/<OWNER>/ai-split-tunnel-and-antiban-k
         "tag": "ping4u-ai-core",
         "type": "remote",
         "format": "source",
-        "url": "https://raw.githubusercontent.com/<OWNER>/ai-split-tunnel-and-antiban-kit/main/rules/ai-core.sing-box.json",
+        "url": "https://raw.githubusercontent.com/l0vest0rm/ai-split-tunnel-and-antiban-kit/main/rules/ai-core.sing-box.json",
         "download_detour": "AI-US-STATIC"
       }
     ],
